@@ -1,2 +1,2 @@
-# TechDiligence-
-Evidence-Driven Technology Evaluation. Compare AI platforms, infrastructure, APIs, and developer tools using verified technical evidence instead of vendor claims.
+# TechDiligence
+Evidence-driven technology evaluation for engineering and AI teams. Compare platforms, infrastructure, APIs, and developer tools using verified technical evidence.
