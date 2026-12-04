@@ -1,0 +1,31 @@
+:root { color-scheme: light; --ink: #152c40; --muted: #485e70; --line: #cbd5de; --accent: #006b62; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #f3f6f9; color: var(--ink); font-family: Arial, Helvetica, sans-serif; font-size: 1rem; line-height: 1.6; }
+main { max-width: 1160px; margin: auto; padding: 0 2rem 2rem; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1.5rem 0; border-bottom: 1px solid var(--line); }
+.brand { font-weight: 700; }
+.badge { white-space: nowrap; padding: .2rem .65rem; border: 1px solid var(--line); border-radius: 4px; font-size: .875rem; }
+.intro { max-width: 760px; padding: 2.5rem 0 1.75rem; }
+.eyebrow { color: var(--accent); font-weight: 700; margin: 0; }
+h1 { font-size: clamp(2rem, 4vw, 3rem); line-height: 1.15; letter-spacing: -.03em; margin: .7rem 0 1rem; }
+h2 { font-size: 1.3rem; margin: 0 0 1.25rem; }
+h3 { font-size: 1rem; margin: 0; }
+p { color: var(--muted); }
+.workspace { display: grid; grid-template-columns: 1.4fr 1fr; gap: 1.5rem; align-items: start; }
+form, aside { background: white; border: 1px solid var(--line); border-radius: 8px; padding: 1.75rem; }
+label { display: block; margin: 1.25rem 0 .4rem; font-weight: 700; }
+input, select, textarea { width: 100%; background: white; color: var(--ink); border: 1px solid #7e909f; border-radius: 4px; padding: .7rem; font: inherit; }
+select { min-height: 3rem; }
+textarea { resize: vertical; }
+button { margin-top: 1.25rem; background: var(--accent); color: white; border: 0; border-radius: 4px; padding: .8rem 1.1rem; font: inherit; font-weight: 700; cursor: pointer; }
+button:disabled { opacity: .7; cursor: wait; }
+:focus-visible { outline: 3px solid #0876c1; outline-offset: 3px; }
+.help { font-size: .875rem; margin: .25rem 0 .65rem; }
+.note { padding: 1rem; border-left: 3px solid var(--accent); background: #ecf5f3; margin: 1.5rem 0; }
+.note p { margin-bottom: 0; }
+.result-title { font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+dl > div { display: flex; justify-content: space-between; gap: 1rem; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+dd { margin: 0; font-weight: 700; }
+.error { color: #9d2525; border-left: 3px solid #9d2525; padding-left: .75rem; }
+footer { margin-top: 2rem; color: var(--muted); font-size: .875rem; }
+@media (max-width: 760px) { main { padding: 0 1rem 1.5rem; } .workspace { grid-template-columns: 1fr; } form, aside { padding: 1.25rem; } header { align-items: start; } }

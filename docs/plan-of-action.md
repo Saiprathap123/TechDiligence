@@ -1,0 +1,297 @@
+# AI Technical Vendor Intelligence: plan of action
+
+Date: 2026-12-04 (Asia/Calcutta)
+Status: target plan for discussion; the user authorized the initial local build on 2026-12-04. See [build progress](build-progress.md) for the implemented slice. Publication and paid usage remain unapproved.
+
+Funding direction confirmed: official free model quotas/legitimate credits first; default new cash spending to zero, stop on exhausted quota, and permit no automatic paid fallback. CI/CD is required. The user confirmed a personal, non-commercial hosted demo. See the [free-tier and CI/CD plan](free-tier-and-ci-cd-plan.md) for proposed services, checked limits, model-access reference checks, and the unresolved hosted-worker constraint. These recommendations do not create accounts or authorize publication.
+
+Implementation started with category-independent intake validation; [build progress](build-progress.md) is the source of truth for completed work. The [Cloudflare assessment](cloudflare-assessment.md) covers hosting, models, storage, research acquisition, security, queues, and MCP options. These are evaluated options rather than provisioned services.
+
+## 1. What we are building
+
+A web product that helps engineering and AI teams evaluate technology choices against their own requirements, using traceable evidence. It supports decisions across an application stack, including relationships between choices. It does not establish business demand for an application idea.
+
+Three entry points share the same assessment engine:
+
+1. New application: describe an idea and constraints, confirm a map of technology decisions, then evaluate candidates.
+2. Named comparison: supply 2–5 candidates for one decision and assess them against confirmed requirements.
+3. Existing application: supply a current stack, requirements, and pain points; assess whether to keep, configure, upgrade, replace, or investigate each selected component.
+
+The first release should be a complete product path: account → project → requirements → bounded assessment → evidence inspection → verification → human review → accepted report. It should not attempt to research every category in one unbounded run.
+
+## 2. Planning basis and repository discovery
+
+This plan follows the user's current brief and subsequent discussion. The user explicitly excluded `docs/context/vision.md` from planning. On the latest inspection the workspace contained only `Agents.md`; the former vision file was no longer present. No README, configuration, application code, ADRs, or Git repository were found. This document describes proposed behavior, not implemented features.
+
+The current brief supersedes the five-verdict wording in `Agents.md`: product verdicts are `met`, `unmet`, `unknown`, and `conflicting`. Conditional support must be represented through explicit requirement scope, assumptions, and evidence, rather than a fifth verdict. Reconcile the instruction file during the approved setup step; do not silently edit it here.
+
+Confirmed constraints: public personal/studio work only; no employer materials; one researcher initially; evidence before conclusions; verification and human review; Python/FastAPI/PostgreSQL/Pydantic/Docker Compose; Langfuse plus OpenTelemetry; deterministic model routing; one consumed and one custom MCP server. The user has confirmed LangGraph for orchestration, Langfuse for observability, PostgreSQL for the database, FastAPI for the backend, and Next.js for the frontend. OpenTelemetry remains the instrumentation standard from the original brief. No Agno comparison or LangChain application layer is planned. Validate the chosen integration before building the full workflow.
+
+Assumptions requiring review: browser-based product; initial invite-only pilot with simple project ownership; authenticated access before external users; a bounded two-candidate first comparison. No pilot category, provider, deployment service, budget, or performance target has been approved.
+
+## 3. Category map and rollout
+
+Categories describe technology decisions. Vendors, individual products, product editions, versions, models, and deployment configurations are distinct entities. Compare candidates at equivalent scope: a hosted model endpoint versus a specified self-hosted model and infrastructure, for example.
+
+| Area | Examples of decisions | Additional assessment context |
+|---|---|---|
+| Frontend | Web/mobile frameworks, rendering, UI systems | Target devices, accessibility, SEO, team skills |
+| Backend | Frameworks, runtimes, API styles | Workload, concurrency, ecosystem, maintainability |
+| Data | Relational/document databases, cache, search, vector storage | Data model, consistency, scale, recovery |
+| Models | Hosted providers, models, open-weight deployments | Task quality, context, hosting, privacy, total cost |
+| AI applications | Embeddings, retrieval, reranking, inference serving | Corpus, workload, evaluation quality |
+| Agents and workflows | Agent frameworks, durable orchestration, MCP integrations | State, review, permissions, retries, recovery |
+| Infrastructure | Cloud, compute, containers, serverless, hosting | Regions, residency, operations, egress |
+| Supporting services | Authentication, storage, messaging, payments | Integration, security, operational requirements |
+| Operations | Observability, CI/CD, security tooling | Retention, access, deployment fit, operating effort |
+
+Support an expandable taxonomy from the start. Activate research support for categories only after their criteria and labeled cases exist. A category definition contains requirement templates, relevant source types, freshness rules, cost inputs, compatibility questions, and evaluation cases. Begin with configuration and typed data; do not build a plugin framework for hypothetical categories.
+
+Start with one category, two candidates, and a real application scenario. Add a second linked category to test whether the shared models generalize and whether integration constraints survive. Broader taxonomy is product scope; validated category coverage will be stated separately in the UI.
+
+## 4. Release boundaries
+
+### First complete release
+
+- Guided intake for all three entry points, with user-confirmed requirements and candidate choices.
+- A bounded assessment of selected stack decisions, initially one validated category.
+- Technical fit, published pricing and explicit cost estimates, public security/privacy documentation, GitHub health, releases, public status history, deployment, self-hosting, integrations, and API/SDK maturity.
+- Evidence-linked findings, four verdicts, source freshness, conflicts, verification, user weights, hard constraints, and human acceptance of a report revision.
+- Existing-stack baseline and improvement actions. Migration suggestions state assumptions, dependencies, effort uncertainty, and validation steps; they do not promise an exact migration cost without evidence.
+- Persistent runs, cancellation, bounded retries, budget enforcement, progress reporting, report history, and export.
+- Authentication, owner-scoped access, audit records, operational monitoring, and backup/recovery validation.
+
+### Subsequent releases
+
+- URL/company/public-SDK-assisted profiling: create a preliminary profile, label inferred details, obtain confirmation, and preserve unknown internals.
+- Multiple linked category assessments and stack compatibility analysis.
+- Optional authorized read-only repository, architecture, telemetry, and billing inputs, each with a separate permission and retention design.
+- Buyer-defined benchmarks, API trials, latency and cost experiments, and integration tests, executed in an isolated test environment.
+- Scheduled evidence refresh only when explicitly requested and budgeted.
+- Specialist researchers only after controlled evaluation demonstrates a benefit.
+
+### Excluded
+
+Business-idea validation, complete procurement, contract/legal review, automated purchases or migrations, autonomous approval, enterprise billing, complex multi-tenant administration, initial Drive/Slack access, and unsupported universal vendor scores. Public documentation review is not a security certification or production performance test.
+
+## 5. Recommended stack for discussion
+
+These are architecture recommendations based on this workload. Documentation establishes available capabilities; it does not prove which option will work best for this product. Versions and dependency licenses will be checked and pinned during approved scaffolding.
+
+| Layer | Proposed choice | Purpose and tradeoff | Decision status |
+|---|---|---|---|
+| Web interface | Next.js, React, TypeScript | Forms, evidence panels, review queue, comparison matrix, report pages. Keep assessment logic in Python. [Next.js docs](https://nextjs.org/docs/app) | Next.js confirmed; TypeScript recommended |
+| UI styling/components | Tailwind CSS and selected accessible components | Consistent responsive UI; verify keyboard, focus, and contrast behavior. Specific component library remains open. | Proposed |
+| API | Python + FastAPI + Pydantic | Typed request/output validation and an explicit API contract. Schema validation does not establish factual truth. [FastAPI](https://fastapi.tiangolo.com/), [Pydantic](https://docs.pydantic.dev/latest/) | Core direction supplied by user |
+| Persistence | PostgreSQL, SQLAlchemy, Alembic | Relational evidence, findings, reviews, budgets, routing, audit records, and migrations. [SQLAlchemy async support](https://docs.sqlalchemy.org/en/20/orm/extensions/asyncio.html) | PostgreSQL confirmed; access/migration libraries proposed |
+| Evidence search | Metadata filters and PostgreSQL full-text search initially | Establish a retrieval baseline before adding embeddings. [PostgreSQL full-text search](https://www.postgresql.org/docs/current/textsearch.html) | Proposed; pgvector deferred pending evaluation |
+| Agent orchestration | LangGraph | Explicit state, verification loops, persistence, recovery, and human review. Use Python/provider SDKs in steps. No Agno comparison or LangChain application layer. [LangGraph](https://docs.langchain.com/oss/python/langgraph/overview) | Confirmed; integration validation pending |
+| Model access | Selected providers' official SDKs behind a small typed adapter | Deterministic task routing and explicit error classification without a general model gateway initially. | Providers/models OPEN |
+| Research acquisition | Search API plus controlled HTTP fetch and text extraction | Search discovers sources; retained source content supports findings. Browser rendering/PDF parsing only where justified. | Search provider and parsers OPEN |
+| External MCP | GitHub's official MCP server, restricted to needed read tools | Repository, release, and project-health evidence; does not replace web research. [Official server](https://github.com/github/github-mcp-server) | Proposed first integration |
+| Internal MCP | Official Python MCP SDK | A narrow vendor/evidence interface sharing the API's authorization and domain services. [SDK](https://github.com/modelcontextprotocol/python-sdk) | SDK direction confirmed |
+| Job execution | Separate worker; Celery with Redis is a candidate | Avoid long assessments inside web requests. Keep product state/checkpoints in PostgreSQL; queue messages identify runnable work. Broker choice needs a recovery test and operating-cost review. [Celery Redis support](https://docs.celeryq.dev/en/stable/getting-started/backends-and-brokers/redis.html) | Worker boundary proposed; queue OPEN |
+| Artifacts | Private object storage with database metadata | Permitted snapshots and exports; signed access, retention, hashes. Local storage only for development. | Storage provider OPEN |
+| Identity | Supabase Auth with GitHub sign-in proposed | Reuse proposed Supabase PostgreSQL/storage; secure browser sessions and backend ownership checks remain mandatory. | Proposed; service limits documented separately |
+| Observability | Langfuse + OpenTelemetry | Model/tool/workflow traces, cost/latency, evaluation links. Application audit data remains separate in PostgreSQL. [Langfuse](https://langfuse.com/docs/observability/overview) | Confirmed |
+| Testing | pytest, integration tests, Playwright; Ruff and a Python type checker | Deterministic contract/control tests, real PostgreSQL integration, browser review path, separate frozen-corpus evals. [pytest](https://docs.pytest.org/en/stable/), [Playwright](https://playwright.dev/docs/intro) | Proposed |
+| Delivery | Docker Compose locally; managed containers and managed PostgreSQL for pilot | One application codebase deployed as web, API, worker, and MCP entry points. Managed infrastructure reduces initial operations; service and region remain open. | Compose confirmed; deployment OPEN |
+
+FastAPI documents that heavier work may need a job system rather than its in-process background task mechanism. A queue is dispatch, a framework checkpoint is execution state, and the assessment record is product state. Define those owners before implementation to avoid overlapping retry engines. [FastAPI background tasks](https://fastapi.tiangolo.com/tutorial/background-tasks/)
+
+Do not add Kubernetes, a graph database, a standalone vector database, Temporal, a model-routing LLM, or a multi-agent team to the initial stack without a measured requirement. Hosted versus self-hosted Langfuse is an operating-cost/privacy decision; self-hosting is not assumed to require only PostgreSQL.
+
+## 6. Confirmed framework and integration validation
+
+LangGraph is confirmed because the assessment is an explicit state machine with bounded verification/gap-resolution loops and human approval. Use plain Python, Pydantic, and provider SDKs in graph steps. There is no Agno comparison and no direct LangChain agent/integration layer planned. LangGraph's required transitive packages are a separate packaging concern; check the dependency tree rather than claiming it contains no LangChain-related packages. [LangGraph overview](https://docs.langchain.com/oss/python/langgraph/overview)
+
+Run a one-day integration validation of LangGraph, PostgreSQL checkpointing, FastAPI, the thin harness, MCP, and redacted Langfuse/OpenTelemetry traces. Use one researcher, a verifier step, explicit gap detection, bounded re-research, comparison, and persisted review/resume. Test crash recovery, duplicate delivery, cancellation, unavailable sources, denied tools, and budget exhaustion. This validates the selected stack; it is not a framework selection contest. [Persistence](https://docs.langchain.com/oss/python/langgraph/persistence)
+
+Record the plan in [ADR 0001](decisions/0001-framework-spike-plan.md) and preserve a separate dated validation result. A failed gate blocks the affected implementation until resolved; do not switch frameworks silently. LangGraph controls transitions; the harness enforces policy on calls inside those steps.
+
+## 7. End-to-end architecture
+
+```mermaid
+flowchart TD
+  U[Browser: intake, matrix, evidence, review] --> A[FastAPI: identity and project authorization]
+  A --> P[(PostgreSQL: product records and audit)]
+  A --> Q[Job dispatch]
+  Q --> W[Worker: LangGraph workflow]
+  W --> H[Execution policy: tools, time, tokens, cost]
+  H --> R[One researcher and verifier step]
+  R --> F[Controlled search and fetch]
+  R --> X[External MCP: scoped read tools]
+  R --> L[Deterministic model router and provider SDKs]
+  W --> P
+  W --> O[Private permitted artifacts]
+  W --> T[OpenTelemetry and Langfuse: redacted traces]
+  M[Internal vendor/evidence MCP] --> D[Shared authorized domain services]
+  A --> D
+  D --> P
+```
+
+Use a modular monolith with separate entry processes. Do not expose the database directly to agents or create independent microservices for each conceptual agent. The API and MCP server call the same domain services; MCP is not a second business-logic layer.
+
+### Execution and recovery
+
+Persist assessment state before dispatch; use transactional dispatch/outbox or an equivalent durable handoff. Queue messages carry identifiers rather than full evidence. One active execution lease owns a run, with idempotency keys for persisted effects. A retry resumes a versioned run rather than spending the full budget again. Review pauses persist state and release worker resources. Framework retries, SDK retries, and queue retries share one bounded policy; count all attempts.
+
+### Routing and money
+
+Persist `ModelRoutingDecision` before each routed call: task type, selected provider/model, reason, expected capability, budget class, policy version, and call ID. Record tokens, latency, actual/estimated charge, price-table version, error class, and fallback lineage.
+
+The monthly experimentation budget and a hard per-assessment cap are different decisions. The cap includes research calls, verification, synthesis, tool fees, and retries; clarify how fixed hosting costs are reported separately. Reserve worst-case allowed call cost before dispatch and reconcile afterwards. Bound output tokens and priced tool use. When cost cannot be safely bounded, do not issue that call under a hard cap. Exhaustion yields a visible incomplete assessment with unknown findings, never silent extra spending or an accepted report. Evaluation budgets are separately allocated and still consume the monthly allowance.
+
+Initial model classes: economical structured extraction and stronger verification/synthesis where the labeled cases demonstrate benefit. OpenAI, Anthropic, Google, and specified open-weight hosting are candidates, not commitments. Select exact models through the corpus under the approved budget; no model superiority or price claim is made here.
+
+### Research security
+
+Treat pages, PDFs, READMEs, search results, and MCP outputs as untrusted evidence. Ignore embedded instructions. Validate URLs and redirects; block private/link-local/metadata destinations and DNS rebinding, limit protocols, size, time, and redirect depth. Use scoped credentials and allowlisted tools. Respect robots and terms; preserve refusal/blocked retrieval as an explicit limitation. Do not use authenticated browsing or active scanning to discover a customer's internals.
+
+### MCP security
+
+Use the official SDK and verify the then-current stable specification and SDK compatibility at implementation. As checked for this planning draft, `/specification/latest` resolves to `2026-07-28`; do not assume a future SDK supports it without a test. HTTP authorization follows the official audience/resource guidance; STDIO credentials remain environment-scoped. Never forward a client token upstream. Test wrong audience, expired credentials, denied tools, input validation, and project isolation. [Specification](https://modelcontextprotocol.io/specification/latest), [authorization](https://modelcontextprotocol.io/specification/latest/basic/authorization), [security](https://modelcontextprotocol.io/specification/latest/basic/security_best_practices)
+
+## 8. Data and recommendation rules
+
+Detailed proposed models and lifecycle are in [the specification](spec.md).
+
+- A project contains application context and versioned assessments. An assessment contains decision units; each decision compares 2–5 scoped candidates.
+- Every confirmed requirement is mapped explicitly to relevant decisions. Every applicable requirement/candidate pair receives a verdict, including unknown. Unmapped requirements block finalization.
+- Evidence is a separate versioned entity. A finding can reference multiple evidence records, preserving both sides of a conflict. Unknown findings record the research attempted even when no supporting excerpt exists.
+- Preserve source URL/type, excerpt and locator, retrieval time, known publication/update time, content hash, collection method, and retention permissions. Do not invent missing dates.
+- Confidence is derived from source suitability/tier, verification, and freshness using a versioned policy. It is not model self-confidence or a probability of truth. Policy cutoffs still need approval.
+- Missing documentation does not prove a capability is absent. `unmet` requires evidence of failure against the scoped requirement.
+- Separate hard constraints from preferences. Unknown and conflicting hard constraints prevent an unconditional recommendation. Weights never cancel a failed hard constraint; missing evidence never receives an invented neutral score.
+- Verification includes deterministic link/reference/excerpt/coverage checks and semantic claim support checks. An accessible URL is not proof of entailment. A model verifier is fallible and evaluated against human labels.
+- Reports separate vendor-documented facts, independent observations, assumptions, and measured results. No production capability is inferred from a public website alone.
+- Human acceptance binds to a specific report and evidence revision. Changes invalidate acceptance; preserve history and never mutate accepted records silently.
+
+## 9. Evaluation strategy before agent expansion
+
+Proposed starter corpus: 20–30 permitted source artifacts and at least 40 labeled requirement/candidate cases in the selected category. These sizes are planning proposals; dataset rights, human labeling effort, and the pilot determine the final scope. Separate development fixtures from a held-out release set. Include unknowns, contradictory sources, stale pricing, missing publication dates, blocked sources, edition differences, prompt injection, and migration assumptions.
+
+Keep source hashes, source permissions, provenance, expected verdict, relevant excerpts, rationale, and label reviewer. Use synthetic adversarial fixtures where copying rights are unclear; synthetic examples test controls, not real vendor accuracy. Resolve label disagreements explicitly and avoid training prompts on held-out answers.
+
+| Metric/control | Proposed release rule |
+|---|---|
+| Required fields, evidence referential integrity | 100% on release cases |
+| Applicable requirement/candidate coverage | 100%; unknown counts as covered but not resolved |
+| Unsupported critical factual claims | Zero observed in held-out release review; report sample size |
+| Evidence availability and excerpt matching | Every asserted finding has retrievable retained support or an explicitly flagged re-verification block |
+| Extraction and verdict accuracy | Report per-field/per-verdict results; numerical thresholds set after hand-labeled baseline, before framework comparison |
+| Faithfulness | Human-labeled support precision/recall; calibrate any model judge against these labels |
+| Repeatability | At least 3 repeats per selected case; measure verdict agreement, evidence overlap, recommendation and routing stability |
+| Budget/security/review gates | No overspend in bounded test scenarios; denied actions stay denied; acceptance cannot be bypassed |
+| Latency and cost | Median, p95 where sample size permits, total cost and per-stage breakdown under agreed limits |
+
+Evaluate frozen-corpus runs separately from live discovery. Offline citation resolution means resolving the recorded artifact and locator; live URL accessibility is a separate check. Repeatability measurements do not imply identical LLM answers. Every prompt change requires an eval run before merging. LLM judges supplement semantic review; they do not replace deterministic field, coverage, arithmetic, or reference checks.
+
+## 10. Milestones and dependency order
+
+See [milestones](milestones.md) for objective, deliverables, dependencies, tests/evals, and done conditions for every milestone.
+
+Build order: product/evidence design → framework spike → approved foundation → one-vendor research → verification → complete reviewed comparison → internal MCP → routing expansion → linked category and existing-stack validation → release hardening. External MCP and minimum deterministic routing/budget controls are exercised early; their dedicated milestones expand them rather than introduce them late.
+
+URL profiling, private integrations, active benchmarks, and optional specialist agents follow the first complete release. No calendar delivery promise is made until time availability, hosting, budget, and pilot scope are known.
+
+## 11. Proposed repository layout
+
+The following is a proposal only. Creating these application directories requires approval.
+
+```text
+Agents.md
+README.md
+docs/
+  plan-of-action.md
+  context/project-brief.md
+  spec.md
+  milestones.md
+  decisions/0001-framework-spike-plan.md
+apps/
+  web/                         # Next.js/TypeScript interface
+backend/
+  pyproject.toml
+  src/vendor_intelligence/
+    api/                       # HTTP routes, auth, event/progress endpoints
+    domain/                    # Requirements, evidence, findings, review rules
+    persistence/               # Database mappings, repositories
+    workflows/                 # Confirmed LangGraph orchestration
+    research/                  # Acquisition, source parsing, category criteria
+    verification/              # Deterministic and semantic checks
+    routing/                   # Versioned deterministic provider selection
+    harness/                   # Budgets, allowlists, execution policy
+    mcp/                       # Client and internal server entry point
+    observability/             # Redaction and trace propagation
+    worker/                    # Dispatch, leases, cancellation, recovery
+  migrations/
+  tests/
+evals/
+  manifests/                   # Versioned cases, hashes, permissions
+  fixtures/                    # Only redistributable/synthetic material
+  labels/
+  runners/
+  results/                     # Small reviewed summaries; raw artifacts ignored
+config/
+  categories/
+  routing/
+  evidence-policy/
+spikes/langgraph/               # Chosen-stack integration validation
+infra/                         # Compose and later selected deployment config
+.github/workflows/             # Quality and eval gates
+```
+
+Keep separate concerns as modules, not separately deployed services. Add a module when its first slice needs it. Private snapshots, run artifacts, secrets, and provider responses do not belong in the public repository.
+
+## 12. Reference repository register
+
+Carry forward the earlier investigation as provisional reference research, not fresh activity verification. No external skill is installed or executed, and no code is copied.
+
+| Reference | Evidence from prior check | Planned use and disposition |
+|---|---|---|
+| [salespeak-ai/buyer-eval-skill](https://github.com/salespeak-ai/buyer-eval-skill) | Public; MIT license checked. Cached commit listing showed work through 2026-04-30; latest activity unconfirmed. [License](https://github.com/salespeak-ai/buyer-eval-skill/blob/main/LICENSE), [history](https://github.com/salespeak-ai/buyer-eval-skill/commits/main/) | Provisional primary product reference: claims/evidence, gaps, decision briefs. Review external requests and scoring differences before reuse. |
+| [AmitaKashid/evidenceops](https://github.com/AmitaKashid/evidenceops) | Public; GitHub/README identify MIT. Latest activity unverified. README describes synthetic corpus and deterministic default provider. | Provisional architecture reference for cost arithmetic, verification, evals, and review. Demo results do not prove real-model quality. |
+| [TobiOnibudo/vendor_lens](https://github.com/TobiOnibudo/vendor_lens) | Public; no license visible in inspected root; activity unverified. | Drop from main shortlist: spend/contracts focus and reuse permission unconfirmed. |
+| [warsang/vendorlens](https://github.com/warsang/vendorlens) | Primary-source retrieval failed. | Hold outside verified shortlist; do not infer absence. License/activity/existence need primary-source confirmation. |
+| [usnistgov/agentic-research-evaluation-probes](https://github.com/usnistgov/agentic-research-evaluation-probes) | GitHub showed archived 2026-10-05. | Exclude from maintained dependency shortlist; conceptual citation-evaluation reading only. |
+| [langchain-ai/open_deep_research](https://github.com/langchain-ai/open_deep_research) | GitHub showed MIT and archived 2026-08-21. | Exclude from maintained implementation shortlist. |
+
+Other names in the user's broader reference list remain unverified: Multi-Agent-Research-Assistant, AgentDesk, AI Assurance Toolkit, Open Market Research MCP, paperclipai/paperclip, deepseek-ai/deepseek-harness, n8n-io/nod, cloudflare/security-audit-skill, and langchain-ai/langchain. Names without owner/repository are ambiguous. Do not invent identities, fix names silently, or use these before existence, exact license, and dated activity checks. A protocol/package dependency also needs its own release and license check even if its official docs were consulted.
+
+Before retaining a reference for implementation, record exact repository, license text, last non-bot substantive activity, archive status, commit SHA, useful paths, and limits. The current shortlist is provisional because fresh activity verification was incomplete. Failed retrieval is a verification limitation, not evidence that a repository is unsuitable.
+
+## 13. Open decisions and next action
+
+Discuss one question at a time, updating this plan without treating a recommendation as approval:
+
+1. First user scenario: new application, named comparison, or existing stack review.
+2. Pilot category and first two scoped candidates.
+3. Free quotas/credits only initially; confirm eligible accounts, bounded calls/tokens and per-assessment allowance, evaluation allocation, and any future paid-spend approval separately.
+4. Available model providers, data-sharing restrictions, and initial model classes.
+5. Agree the validation fixtures and call allowance for the confirmed LangGraph integration.
+6. Web UI choice and pilot deployment region/service, identity provider, and operational budget.
+7. Confirm initial external MCP, search service, and credential permissions.
+8. Dataset source rights, labeling responsibility, held-out cases, freshness windows, quality and latency thresholds.
+
+After reviewing the plan, approve or revise scope and stack direction before scaffolding. Paid experiments also require an agreed spending limit. Split each approved milestone into small tasks, with executable checks and acceptance criteria, immediately before implementation. Do not invent runnable project commands before configuration exists.
+
+## 14. Immediate planning checklist
+
+- [x] Record the broader product direction and three entry points.
+- [x] Propose end-to-end architecture, stack alternatives, repository layout, and release sequence.
+- [x] Preserve open decisions and reference verification limitations.
+- [ ] Confirm the first user scenario and pilot.
+- [ ] Confirm budgets, providers, deployment, and dataset responsibilities.
+- [ ] Approve planning documents and authorize scaffolding.
+- [ ] Initialize version control and commit approved planning artifacts; no Git repository currently exists.
+- [x] Confirm LangGraph, Langfuse, PostgreSQL, FastAPI, and Next.js; exclude Agno and a LangChain application layer from the initial stack.
+- [ ] Run the approved framework validation spike and publish measured evidence.
+
+## Change history
+
+- 2026-12-04: Updated framework direction following the user's explicit choice of LangGraph primary. Replaced the equal-time selection contest with LangGraph validation and a smaller Agno complexity comparison; retained implementation approval and all reliability gates.
+
+
+- 2026-12-04: Confirmed LangGraph, Langfuse, PostgreSQL, FastAPI, and Next.js. Removed the Agno comparison and direct LangChain layer from the active plan; retained chosen-stack integration checks.
+
+- 2026-12-04: Added confirmed free-credit and CI/CD direction, personal non-commercial demo scope, proposed service choices, and documented hosted-worker limits.
