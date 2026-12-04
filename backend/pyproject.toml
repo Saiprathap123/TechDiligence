@@ -7,6 +7,10 @@ dependencies = [
   "fastapi>=0.116,<1",
   "langgraph>=1,<2",
   "pydantic>=2.11,<3",
+  "sqlalchemy>=2.0,<3",
+  "alembic>=1.16,<2",
+  "psycopg[binary]>=3.2,<4",
+  "pyjwt[crypto]>=2.10,<3",
   "uvicorn>=0.35,<1",
 ]
 
@@ -29,6 +33,7 @@ packages = ["src/vendor_intelligence"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = ["postgres: requires real PostgreSQL with schema-create permission"]
 
 [tool.ruff]
 target-version = "py312"

@@ -8,7 +8,9 @@ The AI Technical Vendor Intelligence product will compare scoped candidates agai
 
 A local Next.js form calls FastAPI and a small LangGraph intake graph. It validates 2–5 distinct candidates, preserves every requirement ID, and reports the number of requirement/candidate findings needed. Invalid/duplicate inputs are rejected. It performs no research, makes no model calls, and saves no data.
 
-PostgreSQL persistence, authentication, real model routing/call accounting, MCP integrations, review/checkpoint recovery, and Langfuse/OTel instrumentation are upcoming slices. Do not expose this unauthenticated foundation as a hosted product. No verdicts or vendor facts are fabricated to make the preview look complete.
+Protected API endpoints now create/list projects and save/retrieve assessment drafts in PostgreSQL. They verify signed user JWTs and enforce project ownership. Writes and audit events commit together. Browser sign-in and save controls are not implemented yet; the form remains an unsaved scope preview.
+
+Model routing/call accounting, MCP integrations, review/checkpoint recovery, and Langfuse/OTel instrumentation remain upcoming slices. Keep this development build on loopback until the hosted security and recovery gates pass. No verdicts or vendor facts are fabricated to make the preview look complete.
 
 ## Local development
 
@@ -30,6 +32,8 @@ npm run dev
 
 Open [the local UI](http://127.0.0.1:3000). API schema: [local OpenAPI UI](http://127.0.0.1:8000/docs). The frontend proxies scope validation to the local API. `INTERNAL_API_ORIGIN` is server-controlled, read when Next.js builds; never take it from user input. Dependency install scripts are disabled by `.npmrc`; this slice needs no package lifecycle scripts.
 
+To use private root `.env` settings with the native backend, run `uv run --env-file ../.env uvicorn vendor_intelligence.api:app --host 127.0.0.1 --port 8000` from `backend/`. Missing database/auth settings disable protected routes with 503; a missing bearer token returns 401. The preview and liveness route do not need these settings. See [manual setup](docs/manual-setup.md) and [persistent API contracts](docs/persistence-slice.md).
+
 If uv's default cache is unavailable in a restricted environment, point `UV_CACHE_DIR` to an ignored workspace directory. The build session installed a workspace-local Python under `.tools/python`; that toolchain is not part of the source repository.
 
 ## Checks
@@ -37,11 +41,13 @@ If uv's default cache is unavailable in a restricted environment, point `UV_CACH
 From `backend/`:
 
 ```powershell
-uv run pytest -q
+uv run pytest -m "not postgres" -q
 uv run ruff check .
 uv run mypy src
 uv run pip-audit --local
 ```
+
+The full suite (`uv run pytest -q`) also requires `TEST_DATABASE_URL` pointing to a disposable PostgreSQL database with schema-create permission. Tests migrate a unique schema and remove only that schema. They fail rather than silently skip when that database is missing. CI creates and removes the test database automatically, including synthetic browser-role grants to exercise the access lockdown.
 
 From `apps/web/`:
 
@@ -67,7 +73,9 @@ Playwright starts the frontend and tests actual Next.js → FastAPI → LangGrap
 docker compose up --build
 ```
 
-Both ports bind to loopback. This initial configuration runs only the working web/API slice. PostgreSQL and an independent research worker will be added with their first persisted workflow; no unused database is presented as integrated. Docker Engine must be running. Container execution is a separate check from local tests.
+First set a unique URL-safe `POSTGRES_PASSWORD` in an ignored root `.env` (copy `.env.example` only if `.env` does not already exist). The stack runs PostgreSQL, a one-shot Alembic migration, FastAPI, and Next.js; the API waits for a healthy database and successful migration. Web/API ports bind to loopback; the database defaults to loopback port 5433, overridable with `POSTGRES_PORT`. Data survives container recreation in a named volume. An independent research worker is still a later slice.
+
+Compose uses its own internal database URL. Native backend development needs `DATABASE_URL` separately. Do not point destructive test/migration experiments at a hosted or valuable database. Application tables have RLS enabled with no browser policies and public/browser grants revoked: access goes through the authorized backend using server-only table-owner credentials. A restricted production database role remains part of hosted-release hardening.
 
 ## CI/CD
 
@@ -81,5 +89,7 @@ The initial GitHub Actions workflow checks backend tests/lint/types, frontend li
 - [Free-tier and CI/CD research](docs/free-tier-and-ci-cd-plan.md)
 - [Cloudflare assessment](docs/cloudflare-assessment.md)
 - [Build progress and verification](docs/build-progress.md)
+- [Manual Supabase/GitHub setup](docs/manual-setup.md)
+- [Owner-scoped persistence slice](docs/persistence-slice.md)
 
 LangGraph orchestrates bounded reasoning steps. We start with one researcher rather than describing every graph node as an agent. Deterministic model routing and official-SDK MCP connections remain required capabilities, independent of agent count. No employer code, prompts, documents, data, or proprietary details belong in this public project.
