@@ -1,6 +1,6 @@
 # Owner-scoped draft persistence
 
-Status: implementation in progress after PR #1 merged. No deployment, hosted account setup, paid usage, or model calls.
+Status: implemented locally after PR #1 merged; preparing review. No deployment, hosted database migration, paid usage, or model calls.
 
 ## Contract and boundaries
 
@@ -19,6 +19,8 @@ Wrong-owner and nonexistent resource IDs both return 404. Unauthenticated calls 
 Creation POSTs are non-idempotent and unsafe to retry automatically after an ambiguous response; no idempotency header is advertised. Future paid calls and execution dispatch need their own persisted intent/idempotency contracts.
 
 Each successful write and its audit event commit in one transaction. A failed audit insert rolls back the write. Audit metadata contains IDs/counts only, not the raw intake or bearer token. Read/list operations never cross project ownership boundaries. The application database role is backend-only; direct browser table access is outside this slice.
+
+The initial migration also enables RLS on all three application tables, revokes PUBLIC privileges, and revokes `anon`/`authenticated` grants if those roles exist. It creates no browser-access policies. The current backend database connection must use server-only table-owner credentials; a restricted hosted application role requires a later explicit policy/grant design. This protects a Supabase-exposed schema from becoming a parallel browser API. [Supabase RLS guidance](https://supabase.com/docs/guides/database/postgres/row-level-security)
 
 ## Verification plan
 

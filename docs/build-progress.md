@@ -44,3 +44,23 @@ See [Cloudflare research](cloudflare-assessment.md) and [local trust boundaries]
 The personal repository is [Saiprathap123/TechDiligence](https://github.com/Saiprathap123/TechDiligence). Base commit: `6e96ae108a6077011486c9aa175594fc9523092e`. Keep `main` unchanged while reviewing `feat/intake-foundation`. Source publication to this requested public repository is distinct from deploying the application or enabling paid services.
 
 Read the user-linked [langchain-build-agent skill](https://github.com/langchain-ai/langchain-skills/tree/main/skills/langchain-build-agent). Its guidance preserves explicit framework constraints and supports LangGraph for deterministic sequencing/branching. No LangChain/Deep Agents application layer or global skill installation was added. The current graph path is exercised through real API/browser tests; checkpoint/review recovery remains an explicit later integration gate.
+
+## Second slice: owner-scoped PostgreSQL drafts
+
+After the user merged PR #1, synced `main` at `fe17a9c` and created `feat/persist-assessment-drafts`. Added signed JWT verification, project/draft create/list/read APIs, SQLAlchemy records, an Alembic migration, transactional audit events, bounded list pagination, and generic unavailable/not-found responses. Drafts retain the validated requirement/candidate aggregate as versioned JSONB; no research or paid calls run on save.
+
+Protected routes derive owner identity from the verified JWT subject. ES256/RS256 signatures, issuer, audience, expiry, issued-at, UUID subject, and authenticated-user role are checked. Missing configuration fails closed; no impersonation header or demo-user bypass was added. Browser OAuth and save/reload controls remain the next UI slice.
+
+The initial migration enables RLS, revokes PUBLIC privileges and existing Supabase browser-role grants on the three application tables, and defines no direct browser-access policies. Current backend connections use server-only table-owner credentials; hosted least-privilege role design remains a release gate. No hosted database migrations were performed.
+
+Verification:
+
+- 29 tests passed, including real PostgreSQL migration round-trip, save/reload through fresh sessions, ownership denial, list isolation/pagination, invalid-input rejection, and rollback of project/draft writes when an audit insert fails.
+- A new RLS test failed before the migration guard was added, then passed. Synthetic browser roles/default grants in the isolated test container exercise the revoke path.
+- Strict mypy passed for all 10 source modules; Ruff passed. The dependency audit reported no known vulnerabilities in checked packages; the editable first-party package remains outside the PyPI audit.
+- Backend Linux image built successfully. A fresh isolated database passed image-based migration, metadata consistency, RLS, liveness, and unauthenticated-write smoke checks. Full web/database Compose execution was not claimed.
+- Compose configuration validates with a generated private password. CI now provisions its own isolated PostgreSQL with generated masked credentials and requires the database tests; remote results belong in the new PR.
+
+The supplied public Supabase Project URL was used to configure only the ignored local JWT issuer and inspect public JWKS metadata (ES256). No database password, OAuth secret, privileged key, hosted connection, or model credential was supplied or added to source. [Manual setup](manual-setup.md) covers the user's personal account tasks.
+
+Next: complete review/CI for this slice, then add Supabase browser sign-in and authorized save/reload UI. Durable graph review/checkpoint recovery, routing budgets/decisions, MCP, and research remain subsequent slices. The real pilot and labeled evidence corpus are still open decisions.

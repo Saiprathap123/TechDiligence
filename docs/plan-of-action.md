@@ -282,8 +282,8 @@ After reviewing the plan, approve or revise scope and stack direction before sca
 - [x] Preserve open decisions and reference verification limitations.
 - [ ] Confirm the first user scenario and pilot.
 - [ ] Confirm budgets, providers, deployment, and dataset responsibilities.
-- [ ] Approve planning documents and authorize scaffolding.
-- [ ] Initialize version control and commit approved planning artifacts; no Git repository currently exists.
+- [x] Authorize the initial build and subsequent persistence slice.
+- [x] Initialize version control and publish the reviewed foundation through PR #1 in the personal repository.
 - [x] Confirm LangGraph, Langfuse, PostgreSQL, FastAPI, and Next.js; exclude Agno and a LangChain application layer from the initial stack.
 - [ ] Run the approved framework validation spike and publish measured evidence.
 
