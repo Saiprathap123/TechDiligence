@@ -32,12 +32,44 @@ jobs:
         with:
           version: "0.8.14"
       - run: uv sync --project backend --locked
+      - name: Generate disposable database credentials
+        shell: python
+        run: |
+          import os, secrets
+          password = secrets.token_urlsafe(32)
+          url = f"postgresql+psycopg://postgres:{password}@127.0.0.1:5432/techdiligence_test"
+          print(f"::add-mask::{password}")
+          print(f"::add-mask::{url}")
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.write(f"POSTGRES_PASSWORD={password}\nTEST_DATABASE_URL={url}\n")
+      - name: Start isolated PostgreSQL
+        run: |
+          docker run --detach --name techdiligence-test \
+            --env POSTGRES_PASSWORD --env POSTGRES_DB=techdiligence_test \
+            --publish 127.0.0.1:5432:5432 postgres:17-alpine
+          for attempt in $(seq 1 30); do
+            if docker exec techdiligence-test pg_isready -U postgres -d techdiligence_test; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Simulate browser-role defaults in the isolated test database
+        run: >-
+          docker exec techdiligence-test psql -U postgres -d techdiligence_test
+          -v ON_ERROR_STOP=1 -c
+          "CREATE ROLE anon NOLOGIN;
+          CREATE ROLE authenticated NOLOGIN;
+          ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO anon, authenticated;"
       - run: uv run --project backend ruff check backend
       - run: uv run mypy src
         working-directory: backend
       - run: uv run --project backend pytest backend/tests -q
       - run: uv run --project backend pip-audit --local
       - run: docker compose config --quiet
+      - name: Remove disposable PostgreSQL
+        if: always()
+        run: docker rm --force --volumes techdiligence-test
 
   web:
     runs-on: ubuntu-latest
