@@ -64,3 +64,9 @@ Verification:
 The supplied public Supabase Project URL was used to configure only the ignored local JWT issuer and inspect public JWKS metadata (ES256). No database password, OAuth secret, privileged key, hosted connection, or model credential was supplied or added to source. [Manual setup](manual-setup.md) covers the user's personal account tasks.
 
 Next: complete review/CI for this slice, then add Supabase browser sign-in and authorized save/reload UI. Durable graph review/checkpoint recovery, routing budgets/decisions, MCP, and research remain subsequent slices. The real pilot and labeled evidence corpus are still open decisions.
+
+### PostgreSQL readiness correction
+
+CI job `145220477598` failed before the tests: its socket probe accepted the Docker image's temporary initialization server, and the following setup SQL reached that server during shutdown. The socket was inside the container, not a separate runner database. CI readiness and setup SQL now explicitly use TCP at `127.0.0.1:5432`; setup receives its generated password through the environment. Compose uses the same TCP readiness rule.
+
+A disposable cold-start regression with a delayed initialization script reproduced premature socket readiness while TCP remained unavailable. Waiting for TCP then running authenticated browser-role setup succeeded, and Compose configuration validated. The test container and its volume were removed afterward. Remote CI confirmation is recorded in PR #2.

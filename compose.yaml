@@ -10,7 +10,8 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "techdiligence", "-d", "techdiligence"]
+      # Exclude the temporary socket-only server used during initialization.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "techdiligence", "-d", "techdiligence"]
       interval: 5s
       timeout: 3s
       retries: 15

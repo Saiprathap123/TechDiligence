@@ -47,8 +47,9 @@ jobs:
           docker run --detach --name techdiligence-test \
             --env POSTGRES_PASSWORD --env POSTGRES_DB=techdiligence_test \
             --publish 127.0.0.1:5432:5432 postgres:17-alpine
+          # The initialization server accepts sockets before the final TCP server starts.
           for attempt in $(seq 1 30); do
-            if docker exec techdiligence-test pg_isready -U postgres -d techdiligence_test; then
+            if docker exec techdiligence-test pg_isready -h 127.0.0.1 -p 5432 -U postgres -d techdiligence_test; then
               exit 0
             fi
             sleep 1
@@ -56,7 +57,8 @@ jobs:
           exit 1
       - name: Simulate browser-role defaults in the isolated test database
         run: >-
-          docker exec techdiligence-test psql -U postgres -d techdiligence_test
+          PGPASSWORD="$POSTGRES_PASSWORD" docker exec --env PGPASSWORD
+          techdiligence-test psql -h 127.0.0.1 -p 5432 -U postgres -d techdiligence_test
           -v ON_ERROR_STOP=1 -c
           "CREATE ROLE anon NOLOGIN;
           CREATE ROLE authenticated NOLOGIN;
