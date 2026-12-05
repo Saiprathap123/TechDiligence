@@ -1,5 +1,6 @@
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Protocol, TypedDict
 
@@ -42,7 +43,7 @@ class ProviderChunk(TypedDict, total=False):
 class ChatProvider(Protocol):
     model: str
 
-    def stream(self, messages: list[ChatMessage]) -> AsyncIterator[ProviderChunk]: ...
+    def stream(self, messages: list[ChatMessage]) -> AsyncGenerator[ProviderChunk, None]: ...
 
 
 class GroqProvider:
@@ -50,7 +51,7 @@ class GroqProvider:
         self.key = key
         self.model = model
 
-    async def stream(self, messages: list[ChatMessage]) -> AsyncIterator[ProviderChunk]:
+    async def stream(self, messages: list[ChatMessage]) -> AsyncGenerator[ProviderChunk, None]:
         payload: list[ChatCompletionMessageParam] = [{"role": "system", "content": SYSTEM_PROMPT}]
         for item in messages:
             if item.role == "user":
@@ -105,15 +106,16 @@ async def clarify(state: ChatState, runtime: Runtime[ChatContext]) -> dict[str, 
     writer({"type": "stage", "message": "Clarifying your requirements"})
     output_size = 0
     questions = 0
-    async for chunk in runtime.context.provider.stream(state["messages"]):
-        if "text" in chunk:
-            output_size += len(chunk["text"])
-            questions += chunk["text"].count("?")
-            if output_size > 6000 or questions > 1:
-                raise ValueError("Response exceeded the clarification contract")
-            writer({"type": "delta", "text": chunk["text"]})
-        if "usage" in chunk:
-            writer({"type": "usage", "usage": chunk["usage"]})
+    async with aclosing(runtime.context.provider.stream(state["messages"])) as chunks:
+        async for chunk in chunks:
+            if "text" in chunk:
+                output_size += len(chunk["text"])
+                questions += chunk["text"].count("?")
+                if output_size > 6000 or questions > 1:
+                    raise ValueError("Response exceeded the clarification contract")
+                writer({"type": "delta", "text": chunk["text"]})
+            if "usage" in chunk:
+                writer({"type": "usage", "usage": chunk["usage"]})
     if questions != 1:
         raise ValueError("A clarification question is required")
     return {}

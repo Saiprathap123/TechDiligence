@@ -145,6 +145,36 @@ def test_unapproved_model_is_rejected_before_a_call(monkeypatch):
         configured_provider()
 
 
+def test_disconnect_before_body_iteration_releases_execution_slot(fake_provider):
+    import asyncio
+
+    from starlette.requests import ClientDisconnect
+
+    from vendor_intelligence.chat_api import chat, slots
+    from vendor_intelligence.chat_contracts import ChatRequest
+
+    async def exercise():
+        response = await chat(ChatRequest(request_id=uuid4(), message="Help"), fake_provider, None)
+
+        async def receive():
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            raise OSError("Client disconnected before response headers")
+
+        with pytest.raises(ClientDisconnect):
+            await response({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send)
+
+    asyncio.run(exercise())
+    assert fake_provider.calls == 0
+    assert slots.acquire(blocking=False)
+    try:
+        assert slots.acquire(blocking=False)
+        slots.release()
+    finally:
+        slots.release()
+
+
 def test_chat_rejects_client_system_instructions(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "synthetic-not-a-real-key")
     response = TestClient(app).post(

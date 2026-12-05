@@ -3,7 +3,7 @@ import json
 import logging
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -14,6 +14,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from groq import APIConnectionError, APIStatusError, APITimeoutError, RateLimitError
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
+from starlette.types import Receive, Scope, Send
 
 from vendor_intelligence.auth import bearer, current_user
 from vendor_intelligence.chat_agent import (
@@ -31,6 +32,27 @@ from vendor_intelligence.database import get_engine
 router = APIRouter(prefix="/api/v1/chat", tags=["agent chat"])
 slots = threading.BoundedSemaphore(2)
 logger = logging.getLogger(__name__)
+
+
+class ChatStreamingResponse(StreamingResponse):
+    """Release execution resources even if disconnected before iteration starts."""
+
+    def __init__(self, content: AsyncIterator[str], cleanup: Callable[[], Awaitable[None]]) -> None:
+        super().__init__(
+            content,
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "private, no-store",
+                "X-Accel-Buffering": "no",
+            },
+        )
+        self.cleanup = cleanup
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self.cleanup()
 
 
 def optional_owner(
@@ -132,11 +154,42 @@ async def chat(
         slots.release()
         raise
 
+    usage: dict[str, int] = {}
+    status, error_code = "cancelled", "cancelled"
+    started = time.perf_counter()
+    released = False
+
+    async def cleanup() -> None:
+        nonlocal released
+        if released:
+            return
+        released = True
+        try:
+            if store is not None and owner is not None and status != "completed":
+                with anyio.CancelScope(shield=True):
+                    try:
+                        await run_in_threadpool(
+                            store.finish,
+                            owner,
+                            turn.run_id,
+                            status,
+                            "",
+                            usage,
+                            int((time.perf_counter() - started) * 1000),
+                            error_code,
+                        )
+                    except Exception:
+                        logger.error(
+                            json.dumps(
+                                {"event": "chat_finish_unavailable", "run_id": str(turn.run_id)}
+                            )
+                        )
+        finally:
+            slots.release()
+
     async def stream() -> AsyncIterator[str]:
-        usage: dict[str, int] = {}
+        nonlocal usage, status, error_code
         reply = ""
-        status, error_code = "cancelled", "cancelled"
-        started = time.perf_counter()
         try:
             yield encode_event(
                 {
@@ -215,32 +268,6 @@ async def chat(
                 }
             )
         finally:
-            if store is not None and owner is not None and status != "completed":
-                with anyio.CancelScope(shield=True):
-                    try:
-                        await run_in_threadpool(
-                            store.finish,
-                            owner,
-                            turn.run_id,
-                            status,
-                            "",
-                            usage,
-                            int((time.perf_counter() - started) * 1000),
-                            error_code,
-                        )
-                    except Exception:
-                        logger.error(
-                            json.dumps(
-                                {"event": "chat_finish_unavailable", "run_id": str(turn.run_id)}
-                            )
-                        )
-            slots.release()
+            await cleanup()
 
-    return StreamingResponse(
-        stream(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "private, no-store",
-            "X-Accel-Buffering": "no",
-        },
-    )
+    return ChatStreamingResponse(stream(), cleanup)
