@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { readChat, type Message } from "../lib/chat-stream";
+import { readChat, type Intake, type Message } from "../lib/chat-stream";
 
 type Props = {
   signedIn: boolean; conversationId: string | null; onRunning: (busy: boolean) => void;
@@ -16,6 +16,8 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(Boolean(conversationId));
   const [error, setError] = useState("");
+  const [intake, setIntake] = useState<Intake | null>(null);
+  const stateToken = useRef<string | null>(null);
   const active = useRef<AbortController | null>(null);
   const currentId = useRef(conversationId);
   const completeHistory = useRef<Message[]>([]);
@@ -30,6 +32,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
           const result = await response.json();
           setMessages(result.messages);
           completeHistory.current = result.messages;
+          setIntake(result.intake ?? null);
           if (["failed", "cancelled", "running"].includes(result.last_run_status)) {
             setStage(`Previous response: ${result.last_run_status}`);
             setError("The previous response did not finish. You can send a new message or start a new chat.");
@@ -51,6 +54,8 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
     let answer = "";
     let completed = false;
     let accepted = false;
+    let nextIntake: Intake | null = null;
+    let nextToken: string | null = null;
     setMessages(items => [...items, { role: "user", content: text }]);
     setInput(""); setPartial(""); setError(""); setBusy(true);
     onRunning(true);
@@ -59,7 +64,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
       const response = await fetch("/api/chat/stream", {
         method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
         body: JSON.stringify({ request_id: crypto.randomUUID(), message: text,
-          ...(signedIn ? { conversation_id: currentId.current } : { history: previous }) }),
+          ...(signedIn ? { conversation_id: currentId.current } : { history: previous, state_token: stateToken.current }) }),
       });
       if (!response.ok) {
         const result = await response.json().catch(() => ({}));
@@ -69,11 +74,14 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
         if (event.type === "started") { currentId.current = event.conversation_id; accepted = true; }
         if (event.type === "stage") setStage(event.message);
         if (event.type === "delta") { answer += event.text; setPartial(answer); }
-        if (event.type === "completed") completed = true;
+        if (event.type === "completed") {
+          completed = true; nextIntake = event.intake ?? null; nextToken = event.state_token ?? null;
+        }
       });
       if (!completed) throw new Error("Response did not complete");
       completeHistory.current = [...previous, { role: "user", content: text }, { role: "assistant", content: answer }];
       setMessages(items => [...items, { role: "assistant", content: answer }]);
+      setIntake(nextIntake); stateToken.current = nextToken;
       setPartial(""); setStage("Response complete");
     } catch (error) {
       setInput(text);
@@ -105,6 +113,10 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
       {partial && <article className="message assistant partial"><h2>TechDiligence · {busy ? "responding" : "incomplete"}</h2><p>{partial}</p></article>}
     </div>
     <div className="execution-status" role="status" aria-label="Agent status" aria-live="polite">{stage}</div>
+    {intake && <p className="release-note" role="status" aria-label="Assessment state">
+      {intake.phase === "awaiting_confirmation" ? "Understanding ready for your review. Confirm it or send corrections." :
+        "Requirements confirmed. Execution is blocked because vendor research is not connected yet."}
+    </p>}
     {error && <p role="alert" aria-label="Chat error" className="error">{error}</p>}
     <form className="composer" onSubmit={send}>
       <label htmlFor="message">Message</label>
@@ -112,7 +124,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
         maxLength={6000} rows={4} required disabled={busy || loading}
         placeholder="Tell us about your requirements and constraints…" aria-describedby="chat-privacy" />
       <div className="composer-actions">
-        <span id="chat-privacy" className="help">{signedIn ? "History is saved automatically to your account." : "Temporary guest chat. No saved history."} Intake asks at most five questions before a recap. Do not share secrets.</span>
+        <span id="chat-privacy" className="help">{signedIn ? "History is saved automatically to your account." : "Temporary guest chat. No saved history."} Review the agent’s understanding before an assessment. Do not share secrets.</span>
         {busy ? <button key="stop" type="button" className="secondary" onClick={event => {
           event.preventDefault(); active.current?.abort();
         }}>Stop response</button> :

@@ -12,13 +12,12 @@ async function send(page: Page, text: string) {
   await page.getByRole("button", { name: "Send message" }).click();
 }
 
-test("guest sees actual stages and partial text before completion, with no saved history", async ({ page }) => {
+test("guest sees real processing before a validated answer, with no saved history", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.goto("/");
   await send(page, "Compare databases for a Python application");
-  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Clarifying your requirements", { timeout: 15000 });
-  await expect(page.getByRole("region", { name: "Conversation messages" })).toContainText("What deployment");
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Understanding your request", { timeout: 15000 });
   await expect(page.getByRole("button", { name: "Stop response" })).toBeVisible();
   await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
   await expect(page.getByRole("region", { name: "Conversation messages" })).toContainText("do you prefer?");
@@ -61,7 +60,7 @@ test("stop and provider failure remain visibly incomplete", async ({ page }) => 
   page.on("request", request => { if (request.url().endsWith("/api/chat/stream")) calls++; });
   await page.goto("/");
   await send(page, "fixture slow response");
-  await expect(page.getByRole("region", { name: "Conversation messages" })).toContainText("What deployment");
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Understanding your request");
   await page.getByRole("button", { name: "Stop response" }).click();
   await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response stopped");
   await expect(page.getByRole("alert", { name: "Chat error" })).toContainText("incomplete");
@@ -83,16 +82,18 @@ test("session refresh stays inside HttpOnly cookies", async ({ page, context }) 
   expect(cookies.filter(cookie => cookie.name.includes("auth-token")).every(cookie => cookie.httpOnly)).toBe(true);
 });
 
-test("a bounded interview produces a recap instead of more questions", async ({ page }) => {
+test("model-generated understanding is confirmed without appending approval as a requirement", async ({ page }) => {
   await page.goto("/");
-  for (let index = 0; index < 6; index++) {
-    await send(page, index === 5 ? "Five-minute alerts are acceptable" : `Application constraint ${index}`);
-    await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
-  }
-  const transcript = page.getByRole("region", { name: "Conversation messages" });
-  await expect(transcript).toContainText("Your requirements recap");
-  await expect(transcript).toContainText("Five-minute alerts are acceptable");
-  await expect(transcript).toContainText("uncertain remains unknown");
+  await send(page, "fixture summarize an observability decision for our application");
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
+  await expect(page.getByRole("status", { name: "Assessment state" })).toContainText("ready for your review");
+  await expect(page.getByRole("region", { name: "Conversation messages" })).toContainText("Here's what I understand");
+  await send(page, "fixture confirm the reviewed understanding");
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
+  await expect(page.getByRole("status", { name: "Assessment state" })).toContainText("Requirements confirmed");
+  await expect(page.getByRole("region", { name: "Conversation messages" })).toContainText("cannot start an assessment yet");
+  const replies = page.locator("article.assistant");
+  await expect(replies.last()).not.toContainText("fixture confirm");
 });
 
 test("rejected submissions keep the message available for correction", async ({ page }) => {

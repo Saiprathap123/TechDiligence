@@ -1,7 +1,9 @@
 export type Message = { role: "user" | "assistant"; content: string };
+export type Intake = { brief_id: string; phase: "awaiting_confirmation" | "execution_blocked" };
 export type ChatEvent = { type: "started"; run_id: string; conversation_id: string | null } |
   { type: "stage"; message: string } | { type: "delta"; text: string } |
-  { type: "usage"; usage: Record<string, number> } | { type: "completed"; usage: Record<string, number> } |
+  { type: "usage"; usage: Record<string, number> } | { type: "completed"; usage: Record<string, number>;
+    intake?: Intake | null; state_token?: string | null } |
   { type: "error"; code: string; message: string };
 
 function parseEvent(raw: string): ChatEvent {
@@ -28,9 +30,9 @@ export async function readChat(response: Response, onEvent: (event: ChatEvent) =
     while (true) {
       const chunk = await reader.read();
       buffer += decoder.decode(chunk.value, { stream: !chunk.done });
-      if (buffer.length > 20000) throw new Error("Stream event is too large");
       let boundary: number;
       while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+        if (boundary > 50000) throw new Error("Stream event is too large");
         const frame = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
         if (!frame.startsWith("data: ")) continue;
@@ -39,6 +41,7 @@ export async function readChat(response: Response, onEvent: (event: ChatEvent) =
         if (event.type === "error") throw new Error(event.message);
         if (event.type === "completed") finished = true;
       }
+      if (buffer.length > 50000) throw new Error("Stream event is too large");
       if (chunk.done) break;
     }
     if (!finished) throw new Error("Connection ended before the response completed");
