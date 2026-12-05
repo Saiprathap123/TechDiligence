@@ -1,0 +1,92 @@
+import { expect, test, type Page } from "@playwright/test";
+
+async function signIn(page: Page, account = "Demo owner") {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Sign in with GitHub" }).click();
+  await page.getByRole("link", { name: account, exact: true }).click();
+  await expect(page.getByText(/Signed in as/)).toBeVisible();
+}
+
+async function send(page: Page, text: string) {
+  await page.getByLabel("Message", { exact: true }).fill(text);
+  await page.getByRole("button", { name: "Send message" }).click();
+}
+
+test("guest sees actual stages and partial text before completion, with no saved history", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto("/");
+  await send(page, "Compare databases for a Python application");
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Clarifying your requirements", { timeout: 15000 });
+  await expect(page.getByRole("region", { name: "Conversation messages" })).toContainText("What deployment");
+  await expect(page.getByRole("button", { name: "Stop response" })).toBeVisible();
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
+  await expect(page.getByRole("region", { name: "Conversation messages" })).toContainText("do you prefer?");
+  await send(page, "Self-hosted only");
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
+  const storage = await page.evaluate(() => ({ local: { ...localStorage }, session: { ...sessionStorage } }));
+  expect(JSON.stringify(storage)).not.toContain("Self-hosted only");
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Conversation messages" })).not.toContainText("Self-hosted only");
+  expect(errors).toEqual([]);
+});
+
+test("signed-in history is automatic, reloadable, and owner isolated", async ({ page, browser }) => {
+  await signIn(page);
+  const title = `Database comparison ${crypto.randomUUID()}`;
+  await send(page, title);
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
+  const history = page.getByRole("complementary", { name: "Conversations" });
+  await expect(history.getByRole("button", { name: title, exact: true })).toBeVisible();
+  const ownHistory = await (await page.request.get("/api/chat/conversations")).json();
+  const id = ownHistory.items.find((item: { title: string }) => item.title === title).id;
+  await page.reload();
+  await history.getByRole("button", { name: title, exact: true }).click();
+  await expect(page.getByRole("region", { name: "Conversation messages" })).toContainText(title);
+  await expect(page.getByRole("region", { name: "Conversation messages" })).toContainText("do you prefer?");
+  const otherContext = await browser.newContext();
+  const other = await otherContext.newPage();
+  try {
+    await signIn(other, "Other owner");
+    await expect(other.getByRole("complementary")).not.toContainText(title);
+    expect((await other.request.get(`/api/chat/conversations/${id}`)).status()).toBe(404);
+  } finally { await otherContext.close(); }
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Conversation messages" })).not.toContainText(title);
+  expect((await page.request.get(`/api/chat/conversations/${id}`)).status()).toBe(401);
+});
+
+test("stop and provider failure remain visibly incomplete", async ({ page }) => {
+  await page.goto("/");
+  await send(page, "fixture slow response");
+  await expect(page.getByRole("region", { name: "Conversation messages" })).toContainText("What deployment");
+  await page.getByRole("button", { name: "Stop response" }).click();
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response stopped");
+  await expect(page.getByRole("alert", { name: "Chat error" })).toContainText("incomplete");
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await send(page, "fixture provider failure");
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response failed");
+  await expect(page.getByRole("alert", { name: "Chat error" })).toContainText("could not");
+  await expect(page.getByRole("region", { name: "Conversation messages" })).not.toContainText("sensitive");
+});
+
+test("session refresh stays inside HttpOnly cookies", async ({ page, context }) => {
+  await signIn(page, "Expiring owner");
+  await send(page, "Refresh test application");
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
+  const cookies = await context.cookies();
+  expect(cookies.filter(cookie => cookie.name.includes("auth-token")).length).toBeGreaterThan(0);
+  expect(cookies.filter(cookie => cookie.name.includes("auth-token")).every(cookie => cookie.httpOnly)).toBe(true);
+});
+
+for (const width of [320, 768, 1024, 1440]) {
+  test(`chat fits a ${width}px screen`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/");
+    await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (width === 320 || width === 1440) {
+      await page.screenshot({ path: `test-results/chat-${width}.png`, fullPage: true });
+    }
+  });
+}

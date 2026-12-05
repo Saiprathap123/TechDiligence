@@ -36,3 +36,16 @@ test("OAuth callback cannot authenticate without the initiating browser's verifi
   const session = await request.get("/api/auth/session");
   expect(await session.json()).toMatchObject({ signed_in: false });
 });
+
+test("chat bridge enforces its route, body, origin and history boundaries", async ({ request }) => {
+  expect((await request.get("/api/chat/conversations")).status()).toBe(401);
+  expect((await request.get("/api/chat/arbitrary-proxy")).status()).toBe(404);
+  expect((await request.get("/api/chat/conversations?url=https://untrusted.example")).status()).toBe(400);
+  expect((await request.post("/api/chat/stream", {
+    headers: { Origin: "https://untrusted.example" }, data: { message: "Unwanted call" },
+  })).status()).toBe(403);
+  expect((await request.post("/api/chat/stream", { headers: { Origin: origin }, data: "not json" })).status()).toBe(415);
+  expect((await request.post("/api/chat/stream", { headers: { Origin: origin },
+    data: { message: "a".repeat(130 * 1024) },
+  })).status()).toBe(413);
+});
