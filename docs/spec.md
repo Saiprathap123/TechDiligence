@@ -3,6 +3,8 @@
 Date: 2026-12-04
 Status: target design; initial local intake validation is implemented under the user's 2026-12-04 build authorization. Remaining capabilities are proposed, not implemented. See [build progress](build-progress.md). Open decisions remain explicit in [the action plan](plan-of-action.md#13-open-decisions-and-next-action).
 
+Interaction update (2026-12-05): the [chat-first platform plan](chat-first-platform-plan.md) supersedes the project/create/save and separate-scope user flow below. Scope becomes internal agent state. Sign-in is optional, guest activity is not durably retained, and signed-in activity/history is automatic. Evidence, verification, budgets, ownership, and human-review invariants remain required.
+
 ## Objective and capability boundaries
 
 Deliver one complete evidence-backed technical assessment, while representing a broader application and its future linked decisions. The initial pilot category and first entry point remain open.

@@ -1,6 +1,8 @@
 # AI Technical Vendor Intelligence: plan of action
 
 Date: 2026-12-04 (Asia/Calcutta)
+
+Current direction (2026-12-05): [chat-first platform plan](chat-first-platform-plan.md) supersedes the manual form/project/save interaction and its delivery order in this document. Groq free quota is the initial model-provider direction. A chat agent with actual streamed execution is the next vertical slice; this remains target functionality.
 Status: target plan for discussion; the user authorized the initial local build on 2026-12-04. See [build progress](build-progress.md) for the implemented slice. Publication and paid usage remain unapproved.
 
 Funding direction confirmed: official free model quotas/legitimate credits first; default new cash spending to zero, stop on exhausted quota, and permit no automatic paid fallback. CI/CD is required. The user confirmed a personal, non-commercial hosted demo. See the [free-tier and CI/CD plan](free-tier-and-ci-cd-plan.md) for proposed services, checked limits, model-access reference checks, and the unresolved hosted-worker constraint. These recommendations do not create accounts or authorize publication.

@@ -3,6 +3,8 @@
 Date: 2026-12-04
 Status: proposed; based on the current user brief and discussion, excluding vision.md.
 
+Current interaction direction (2026-12-05): [chat-first agentic platform](../chat-first-platform-plan.md). Sign-in is optional; guests use temporary sessions, and only signed-in users receive automatic stored history/activity. No mandatory project creation, manual save, or separate scope form. Groq free quota is the first model-provider direction; additional providers can follow. The existing prototype does not yet implement this conversation/runtime design.
+
 ## Problem
 
 Technology decisions require combining scattered documentation, pricing, security statements, project activity, and operational evidence. Generic comparisons omit the buyer's constraints, obscure uncertainty, and rarely preserve enough provenance to review a conclusion. Existing-stack teams also need to know whether a problem warrants configuration changes, upgrades, or replacement.
