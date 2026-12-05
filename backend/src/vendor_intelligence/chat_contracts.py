@@ -19,7 +19,7 @@ class ChatRequest(BaseModel):
     request_id: UUID
     conversation_id: UUID | None = None
     message: MessageText
-    history: list[ChatMessage] = Field(default_factory=list, max_length=18)
+    history: list[ChatMessage] = Field(default_factory=list, max_length=38)
 
     @model_validator(mode="after")
     def bounded_context(self) -> Self:

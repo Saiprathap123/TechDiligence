@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from vendor_intelligence.chat_contracts import ChatMessage, ChatRequest
 from vendor_intelligence.chat_models import ChatActivity, ChatRun, Conversation
+from vendor_intelligence.chat_policy import MAX_TURNS, routing_for
 from vendor_intelligence.drafts import ResourceNotFound
 
 
@@ -90,7 +91,7 @@ class ChatStore:
                 .select_from(ChatRun)
                 .where(ChatRun.conversation_id == conversation.id)
             )
-            if count is not None and count >= 10:
+            if count is not None and count >= MAX_TURNS:
                 raise ChatLimit
             messages = [ChatMessage.model_validate(item) for item in conversation.messages]
             messages.append(ChatMessage(role="user", content=request.message))
@@ -101,14 +102,14 @@ class ChatStore:
                 request_id=request.request_id,
                 conversation_id=conversation.id,
                 user_input=request.message,
-                routing=routing,
+                routing=routing_for(messages, routing),
             )
             session.add(run)
             conversation.messages = [item.model_dump() for item in messages]
             session.flush()
             session.add(ChatActivity(actor_id=owner, run_id=run.id, event_type="run.started"))
             session.flush()
-            return Turn(run.id, conversation.id, messages, routing)
+            return Turn(run.id, conversation.id, messages, run.routing)
 
     def finish(
         self,

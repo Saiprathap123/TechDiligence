@@ -255,7 +255,7 @@ def test_turn_limit_and_active_run_are_enforced_before_another_call(clients, dat
     }
     assert clients[0].post("/api/v1/chat/stream", json=payload).status_code == 409
     store.finish(OWNER, first.run_id, "completed", "What scale?", {}, 1, None)
-    for _ in range(9):
+    for _ in range(19):
         turn = store.prepare(
             OWNER,
             ChatRequest(
@@ -266,4 +266,49 @@ def test_turn_limit_and_active_run_are_enforced_before_another_call(clients, dat
         store.finish(OWNER, turn.run_id, "completed", "What budget?", {}, 1, None)
     assert clients[0].post("/api/v1/chat/stream", json=payload).status_code == 429
     with Session(database) as session:
-        assert session.scalar(select(func.count()).select_from(ChatRun)) == 10
+        assert session.scalar(select(func.count()).select_from(ChatRun)) == 20
+
+
+def test_existing_ten_turn_conversation_can_finish_with_an_owned_recap(clients, database):
+    from test_persistence import OWNER
+
+    from vendor_intelligence.chat_contracts import ChatRequest
+    from vendor_intelligence.chat_models import ChatRun
+    from vendor_intelligence.chat_store import ChatStore
+
+    store = ChatStore(database)
+    conversation_id = None
+    for _ in range(10):
+        turn = store.prepare(
+            OWNER,
+            ChatRequest(
+                request_id=uuid4(),
+                conversation_id=conversation_id,
+                message="Deployment is not sure",
+            ),
+            {},
+        )
+        conversation_id = turn.conversation_id
+        store.finish(OWNER, turn.run_id, "completed", "What budget?", {}, 1, None)
+    response = clients[0].post(
+        "/api/v1/chat/stream",
+        json={
+            "request_id": str(uuid4()),
+            "conversation_id": str(conversation_id),
+            "message": "A five-minute alert delay is acceptable",
+        },
+    )
+    assert response.status_code == 200
+    result = events(response)
+    assert result[-1]["type"] == "completed"
+    assert "A five-minute alert delay is acceptable" in "".join(
+        item.get("text", "") for item in result
+    )
+    with Session(database) as session:
+        run = session.scalar(
+            select(ChatRun).where(ChatRun.user_input == "A five-minute alert delay is acceptable")
+        )
+        assert run.status == "completed"
+        assert run.routing["selected_provider"] == "internal"
+        assert run.routing["selected_model"] == "none"
+        assert run.usage == {}

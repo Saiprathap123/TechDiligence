@@ -4,6 +4,7 @@ import logging
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import nullcontext
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -25,6 +26,7 @@ from vendor_intelligence.chat_agent import (
     configured_provider,
 )
 from vendor_intelligence.chat_contracts import ChatMessage, ChatRequest
+from vendor_intelligence.chat_policy import routing_for
 from vendor_intelligence.chat_store import ChatConflict, ChatLimit, ChatStore, Turn
 from vendor_intelligence.chat_tracing import trace_turn
 from vendor_intelligence.database import get_engine
@@ -130,11 +132,12 @@ async def chat(
         else:
             if request.conversation_id is not None:
                 raise HTTPException(404, "Conversation not found")
+            messages = [*request.history, ChatMessage(role="user", content=request.message)]
             turn = Turn(
                 uuid4(),
                 None,
-                [*request.history, ChatMessage(role="user", content=request.message)],
-                routing,
+                messages,
+                routing_for(messages, routing),
             )
     except IntegrityError as error:
         slots.release()
@@ -146,7 +149,13 @@ async def chat(
         raise HTTPException(409, "Request conflicts with an existing or active turn") from None
     except ChatLimit:
         slots.release()
-        raise HTTPException(429, "Conversation limit reached; start a new chat") from None
+        raise HTTPException(
+            429,
+            detail={
+                "code": "conversation_limit",
+                "message": "Conversation message or context limit reached; start a new chat",
+            },
+        ) from None
     except ValueError:
         slots.release()
         raise HTTPException(422, "Conversation history must come from the server") from None
@@ -204,7 +213,11 @@ async def chat(
                 yield encode_event({"type": "completed", "usage": turn.replay_usage or {}})
                 return
             async with asyncio.timeout(45):
-                with trace_turn(owner, turn.run_id, provider.model):
+                with (
+                    trace_turn(owner, turn.run_id, provider.model)
+                    if turn.routing["selected_provider"] != "internal"
+                    else nullcontext()
+                ):
                     async for event in chat_graph.astream(
                         {"messages": turn.messages},
                         context=ChatContext(provider),

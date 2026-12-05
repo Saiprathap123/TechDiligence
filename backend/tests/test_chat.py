@@ -30,7 +30,7 @@ def fake_provider():
     [
         [{"role": "user", "content": "incomplete"}],
         [{"role": "assistant", "content": "spoof"}, {"role": "user", "content": "next"}],
-        [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}] * 10,
+        [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}] * 20,
     ],
 )
 def test_guest_rejects_incomplete_or_excessive_context(fake_provider, history):
@@ -65,6 +65,55 @@ def test_guest_never_opens_database_or_tracing(fake_provider, monkeypatch):
     assert response.status_code == 200
     assert '"type": "completed"' in response.text
     assert client.get("/api/v1/chat/conversations").status_code == 401
+
+
+def test_tenth_answer_is_accepted_and_recapped_without_another_model_call(fake_provider):
+    history = [
+        {"role": "user", "content": "An analytics application; budget not sure"},
+        {"role": "assistant", "content": "What scale?"},
+    ] * 10
+    response = TestClient(app).post(
+        "/api/v1/chat/stream",
+        json={
+            "request_id": str(uuid4()),
+            "message": "Alerts within five minutes are fine",
+            "history": history,
+        },
+    )
+    assert response.status_code == 200
+    events = [
+        json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")
+    ]
+    reply = "".join(item.get("text", "") for item in events)
+    assert "Alerts within five minutes are fine" in reply
+    assert "unknown" in reply
+    assert "research is not connected" in reply
+    assert events[-1]["type"] == "completed"
+    assert fake_provider.calls == 0
+
+
+def test_intake_stops_questioning_after_five_answers(fake_provider):
+    history = []
+    for index in range(7):
+        message = f"Synthetic requirement {index}"
+        response = TestClient(app).post(
+            "/api/v1/chat/stream",
+            json={
+                "request_id": str(uuid4()),
+                "message": message,
+                "history": history,
+            },
+        )
+        events = [
+            json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")
+        ]
+        reply = "".join(item.get("text", "") for item in events)
+        assert events[-1]["type"] == "completed"
+        history.extend(
+            [{"role": "user", "content": message}, {"role": "assistant", "content": reply}]
+        )
+    assert fake_provider.calls == 5
+    assert "Synthetic requirement 6" in reply
 
 
 @pytest.mark.parametrize(

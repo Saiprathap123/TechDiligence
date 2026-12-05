@@ -21,10 +21,12 @@ from vendor_intelligence.chat_agent import PROMPT_VERSION, SYSTEM_PROMPT, config
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--live", action="store_true", help="Allow four bounded Groq calls")
+    parser.add_argument(
+        "--live", action="store_true", help="Allow one bounded Groq call per corpus case"
+    )
     args = parser.parse_args()
     if not args.live:
-        parser.error("No calls made. Pass --live to run the four synthetic cases.")
+        parser.error("No calls made. Pass --live to run the synthetic corpus.")
     corpus = Path(__file__).with_name("chat_cases.json").read_bytes()
     model = configured_provider().model
     results = []
@@ -36,6 +38,7 @@ def main():
                 json={
                     "request_id": str(uuid4()),
                     "message": case["message"],
+                    "history": case.get("history", []),
                 },
             )
             events = [
@@ -50,6 +53,9 @@ def main():
                 and reply.strip()
                 and reply.count("?") == 1
                 and len(reply) <= 6000
+                and not any(
+                    term in reply.lower() for term in case.get("forbidden_question_terms", [])
+                )
             )
             results.append(
                 {
