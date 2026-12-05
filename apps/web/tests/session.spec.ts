@@ -48,4 +48,12 @@ test("chat bridge enforces its route, body, origin and history boundaries", asyn
   expect((await request.post("/api/chat/stream", { headers: { Origin: origin },
     data: { message: "a".repeat(130 * 1024) },
   })).status()).toBe(413);
+  const limit = await request.post("/api/chat/stream", { headers: { Origin: origin }, data: {
+    request_id: crypto.randomUUID(), message: "Please continue",
+    history: Array.from({ length: 40 }, (_, index) => ({
+      role: index % 2 ? "assistant" : "user", content: "Synthetic message",
+    })),
+  } });
+  expect(limit.status()).toBe(422);
+  expect((await limit.json()).detail).toContain("last message is still in the input");
 });

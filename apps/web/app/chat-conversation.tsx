@@ -50,6 +50,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
     const previous = completeHistory.current;
     let answer = "";
     let completed = false;
+    let accepted = false;
     setMessages(items => [...items, { role: "user", content: text }]);
     setInput(""); setPartial(""); setError(""); setBusy(true);
     onRunning(true);
@@ -65,7 +66,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
         throw new Error(result.detail ?? "Chat could not start. Please try later.");
       }
       await readChat(response, event => {
-        if (event.type === "started") currentId.current = event.conversation_id;
+        if (event.type === "started") { currentId.current = event.conversation_id; accepted = true; }
         if (event.type === "stage") setStage(event.message);
         if (event.type === "delta") { answer += event.text; setPartial(answer); }
         if (event.type === "completed") completed = true;
@@ -75,6 +76,8 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
       setMessages(items => [...items, { role: "assistant", content: answer }]);
       setPartial(""); setStage("Response complete");
     } catch (error) {
+      setInput(text);
+      if (!accepted) setMessages(items => items.slice(0, -1));
       setStage(controller.signal.aborted ? "Response stopped" : "Response failed");
       setError(controller.signal.aborted ? "This response is incomplete. You can send another message or start a new chat." :
         error instanceof Error ? error.message : "The response was interrupted");
@@ -109,9 +112,11 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
         maxLength={6000} rows={4} required disabled={busy || loading}
         placeholder="Tell us about your requirements and constraints…" aria-describedby="chat-privacy" />
       <div className="composer-actions">
-        <span id="chat-privacy" className="help">{signedIn ? "History is saved automatically to your account." : "Temporary guest chat. No saved history."} Do not share secrets.</span>
-        {busy ? <button type="button" className="secondary" onClick={() => active.current?.abort()}>Stop response</button> :
-          <button disabled={loading || !input.trim()} type="submit">Send message</button>}
+        <span id="chat-privacy" className="help">{signedIn ? "History is saved automatically to your account." : "Temporary guest chat. No saved history."} Intake asks at most five questions before a recap. Do not share secrets.</span>
+        {busy ? <button key="stop" type="button" className="secondary" onClick={event => {
+          event.preventDefault(); active.current?.abort();
+        }}>Stop response</button> :
+          <button key="send" disabled={loading || !input.trim()} type="submit">Send message</button>}
       </div>
     </form>
   </section>;

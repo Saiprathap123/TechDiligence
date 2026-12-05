@@ -67,11 +67,13 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
     });
     if (!upstream.ok) {
       const status = [401, 404, 409, 422, 429].includes(upstream.status) ? upstream.status : 503;
-      const message = status === 429 ? "Chat is busy or the conversation limit was reached. Try later or start a new chat." :
+      const failure = await upstream.json().catch(() => ({}));
+      const conversationLimit = failure.detail?.code === "conversation_limit";
+      const message = conversationLimit ? "This conversation reached its message or context limit. Your last message is still in the input. Start a new chat to continue." :
+        status === 429 ? "Chat is busy. Please try again shortly." :
         status === 409 ? "This turn is already running or was interrupted. Start a new turn." :
-        status === 422 ? "The message or conversation exceeds the supported limits. Start a new chat." :
+        status === 422 ? "The message or conversation exceeds the supported limits. Your last message is still in the input. Shorten it or start a new chat." :
         status === 401 ? "Your account could not be verified. Please sign in again." : "Chat is unavailable. Please try later.";
-      await upstream.body?.cancel();
       return json({ detail: message }, headers, status);
     }
     if (!stream) return json(await upstream.json(), headers);

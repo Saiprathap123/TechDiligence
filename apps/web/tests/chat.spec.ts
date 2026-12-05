@@ -57,12 +57,16 @@ test("signed-in history is automatic, reloadable, and owner isolated", async ({ 
 });
 
 test("stop and provider failure remain visibly incomplete", async ({ page }) => {
+  let calls = 0;
+  page.on("request", request => { if (request.url().endsWith("/api/chat/stream")) calls++; });
   await page.goto("/");
   await send(page, "fixture slow response");
   await expect(page.getByRole("region", { name: "Conversation messages" })).toContainText("What deployment");
   await page.getByRole("button", { name: "Stop response" }).click();
   await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response stopped");
   await expect(page.getByRole("alert", { name: "Chat error" })).toContainText("incomplete");
+  await expect(page.getByLabel("Message", { exact: true })).toHaveValue("fixture slow response");
+  expect(calls).toBe(1);
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await send(page, "fixture provider failure");
   await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response failed");
@@ -77,6 +81,30 @@ test("session refresh stays inside HttpOnly cookies", async ({ page, context }) 
   const cookies = await context.cookies();
   expect(cookies.filter(cookie => cookie.name.includes("auth-token")).length).toBeGreaterThan(0);
   expect(cookies.filter(cookie => cookie.name.includes("auth-token")).every(cookie => cookie.httpOnly)).toBe(true);
+});
+
+test("a bounded interview produces a recap instead of more questions", async ({ page }) => {
+  await page.goto("/");
+  for (let index = 0; index < 6; index++) {
+    await send(page, index === 5 ? "Five-minute alerts are acceptable" : `Application constraint ${index}`);
+    await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
+  }
+  const transcript = page.getByRole("region", { name: "Conversation messages" });
+  await expect(transcript).toContainText("Your requirements recap");
+  await expect(transcript).toContainText("Five-minute alerts are acceptable");
+  await expect(transcript).toContainText("uncertain remains unknown");
+});
+
+test("rejected submissions keep the message available for correction", async ({ page }) => {
+  await page.goto("/");
+  await page.route("**/api/chat/stream", route => route.fulfill({
+    status: 422, contentType: "application/json", body: JSON.stringify({ detail: "Conversation limit reached" }),
+  }));
+  const message = "Please keep this requirement available";
+  await send(page, message);
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response failed");
+  await expect(page.getByLabel("Message", { exact: true })).toHaveValue(message);
+  await expect(page.getByRole("region", { name: "Conversation messages" })).not.toContainText(message);
 });
 
 for (const width of [320, 768, 1024, 1440]) {
