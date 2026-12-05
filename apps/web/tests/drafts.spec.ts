@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+const origin = process.env.BROWSER_TEST_ORIGIN ?? "http://127.0.0.1:3000";
+
 async function signIn(page: Page, account = "Demo owner") {
   await page.goto("/");
   await page.getByRole("button", { name: "Sign in with GitHub" }).click();
@@ -62,12 +64,12 @@ test("server refreshes an expiring session before a protected request", async ({
 test("opening a saved scope preserves custom IDs and preference flags", async ({ page, context }) => {
   await signIn(page);
   const created = await context.request.post("/api/workspace/projects", {
-    headers: { Origin: "http://127.0.0.1:3000" }, data: { name: `Preferences ${crypto.randomUUID()}` },
+    headers: { Origin: origin }, data: { name: `Preferences ${crypto.randomUUID()}` },
   });
   expect(created.status()).toBe(201);
   const project = await created.json();
   const saved = await context.request.post(`/api/workspace/projects/${project.id}/assessments`, {
-    headers: { Origin: "http://127.0.0.1:3000" }, data: {
+    headers: { Origin: origin }, data: {
       title: "Preference scope", entry_point: "existing_stack", candidates: ["Current", "Alternative"],
       requirements: [{ id: "preferred-sdk", statement: "Typed SDK", hard_constraint: false }],
     },

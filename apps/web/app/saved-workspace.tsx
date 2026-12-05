@@ -5,7 +5,9 @@ import type { Draft, Intake, Page, Project } from "../lib/draft-contracts";
 
 type Identity = { available: boolean; signed_in: boolean; email?: string | null };
 
-export default function SavedWorkspace({ readIntake }: { readIntake: () => Intake | null }) {
+export default function SavedWorkspace({ readIntake, beforeSignIn }: {
+  readIntake: () => Intake | null; beforeSignIn: () => void;
+}) {
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [project, setProject] = useState("");
@@ -101,6 +103,7 @@ export default function SavedWorkspace({ readIntake }: { readIntake: () => Intak
         const response = await fetch("/auth/sign-in", { method: "POST", signal: AbortSignal.timeout(15000) });
         if (!response.ok) throw new Error("Sign-in is unavailable. Check the provider configuration and try again.");
         const result = await response.json() as { url: string };
+        beforeSignIn();
         window.location.assign(result.url);
       })}>Sign in with GitHub</button>}
       {identity && !identity.available && <p className="help">Sign-in is not configured in this environment. See the manual setup guide.</p>}
