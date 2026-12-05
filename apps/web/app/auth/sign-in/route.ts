@@ -10,8 +10,8 @@ export async function POST(request: Request) {
       provider: "github", options: { redirectTo: `${appOrigin()}/auth/callback`, skipBrowserRedirect: true },
     });
     if (error || !data.url) return json({ detail: "Sign-in is unavailable" }, headers, 503);
-    headers.set("Location", data.url);
-    return new Response(null, { status: 303, headers });
+    // The browser navigates only after this same-origin POST stores the PKCE cookie.
+    return json({ url: data.url }, headers);
   } catch {
     return json({ detail: "Sign-in is unavailable" }, headers, 503);
   }

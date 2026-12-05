@@ -102,9 +102,32 @@ jobs:
       - run: npm audit --audit-level=high
         working-directory: apps/web
       - run: uv sync --project backend --locked
-      - name: Start the local API
-        run: uv run --project backend uvicorn vendor_intelligence.api:app --host 127.0.0.1 --port 8000 > "$RUNNER_TEMP/api.log" 2>&1 &
+      - name: Generate disposable browser database credentials
+        shell: python
+        run: |
+          import os, secrets
+          password = secrets.token_urlsafe(32)
+          url = f"postgresql+psycopg://postgres:{password}@127.0.0.1:5432/techdiligence_browser_test"
+          print(f"::add-mask::{password}")
+          print(f"::add-mask::{url}")
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.write(f"POSTGRES_PASSWORD={password}\nTEST_DATABASE_URL={url}\n")
+      - name: Start isolated browser database
+        run: |
+          docker run --detach --name techdiligence-browser-test \
+            --env POSTGRES_PASSWORD --env POSTGRES_DB=techdiligence_browser_test \
+            --publish 127.0.0.1:5432:5432 postgres:17-alpine
+          for attempt in $(seq 1 30); do
+            if docker exec techdiligence-browser-test pg_isready -h 127.0.0.1 -U postgres -d techdiligence_browser_test; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
       - run: npx playwright install --with-deps chromium
         working-directory: apps/web
       - run: npm run test:e2e
         working-directory: apps/web
+      - name: Remove disposable browser database
+        if: always()
+        run: docker rm --force --volumes techdiligence-browser-test
