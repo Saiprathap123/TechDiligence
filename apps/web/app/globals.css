@@ -28,4 +28,18 @@ dl > div { display: flex; justify-content: space-between; gap: 1rem; padding: .6
 dd { margin: 0; font-weight: 700; }
 .error { color: #9d2525; border-left: 3px solid #9d2525; padding-left: .75rem; }
 footer { margin-top: 2rem; color: var(--muted); font-size: .875rem; }
+.saved-workspace { background: white; border: 1px solid var(--line); border-radius: 8px; padding: 1.75rem; margin-bottom: 1.5rem; overflow-wrap: anywhere; }
+.saved-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; }
+.saved-columns > div, .workspace > * { min-width: 0; }
+.inline-form { padding: 0; border: 0; }
+.inline-form label { margin-top: 0; }
+.account-row, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; }
+.account-row { justify-content: space-between; margin-bottom: 1rem; }
+.account-row button, .actions button { margin-top: 0; }
+.actions { margin-top: 1rem; }
+.secondary { color: var(--accent); background: white; border: 1px solid var(--accent); }
+.draft-list { list-style: none; padding: 0; }
+.draft-list button { text-align: left; overflow-wrap: anywhere; max-width: 100%; margin-top: .5rem; }
+.draft-detail { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+@media (max-width: 760px) { .saved-columns { grid-template-columns: 1fr; gap: 1.5rem; } .saved-workspace { padding: 1.25rem; } }
 @media (max-width: 760px) { main { padding: 0 1rem 1.5rem; } .workspace { grid-template-columns: 1fr; } form, aside { padding: 1.25rem; } header { align-items: start; } }

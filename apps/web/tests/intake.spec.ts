@@ -9,7 +9,7 @@ test("scope check traverses Next.js, FastAPI, and LangGraph without starting res
   await page.getByLabel("Requirements", { exact: true }).fill("Self-hosting\nPython SDK");
   await page.getByRole("button", { name: "Check assessment scope" }).click();
   await expect(page.getByRole("heading", { name: "Scope validated" })).toBeVisible();
-  await expect(page.getByText("No research has started. This scope has not been saved.")).toBeVisible();
+  await expect(page.getByText("No research has started. Scope validation does not save a draft.")).toBeVisible();
   expect(runtimeErrors).toEqual([]);
 });
 

@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
+import type { Intake } from "../lib/draft-contracts";
+import SavedWorkspace from "./saved-workspace";
 
 type Summary = {
   status: "validated";
@@ -16,27 +18,35 @@ export default function Home() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+
+  function readIntake(): Intake | null {
+    if (!form.current?.reportValidity()) return null;
+    const data = new FormData(form.current);
+    const lines = (key: string) => String(data.get(key) ?? "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    return {
+      title: String(data.get("title") ?? ""),
+      entry_point: data.get("entry_point") as Intake["entry_point"],
+      candidates: lines("candidates"),
+      requirements: lines("requirements").map((statement, index) => ({
+        id: `requirement-${index + 1}`, statement, hard_constraint: true,
+      })),
+    };
+  }
 
   async function validate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSummary(null);
     setError("");
     setBusy(true);
-    const data = new FormData(event.currentTarget);
-    const lines = (key: string) => String(data.get(key) ?? "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const intake = readIntake();
+    if (!intake) { setBusy(false); return; }
     try {
       const response = await fetch("/api/v1/intake/validate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: AbortSignal.timeout(15000),
-        body: JSON.stringify({
-          title: data.get("title"),
-          entry_point: data.get("entry_point"),
-          candidates: lines("candidates"),
-          requirements: lines("requirements").map((statement, index) => ({
-            id: `requirement-${index + 1}`, statement, hard_constraint: true,
-          })),
-        }),
+        body: JSON.stringify(intake),
       });
       if (!response.ok) {
         throw new Error(response.status === 422
@@ -60,8 +70,9 @@ export default function Home() {
         <h1>What does your technology need to prove?</h1>
         <p>Define the candidates and requirements first. Every requirement will need an evidence-backed verdict for each candidate.</p>
       </section>
+      <SavedWorkspace readIntake={readIntake} />
       <div className="workspace">
-        <form onSubmit={validate}>
+        <form ref={form} onSubmit={validate} onChange={() => setSummary(null)}>
           <h2>Assessment scope</h2>
           <label htmlFor="title">Decision title</label>
           <input id="title" name="title" required maxLength={200} placeholder="For example, choose a database for our application" />
@@ -89,10 +100,10 @@ export default function Home() {
               <div><dt>Requirements</dt><dd>{summary.requirement_ids.length}</dd></div>
               <div><dt>Findings to investigate</dt><dd>{summary.required_finding_count}</dd></div>
             </dl>
-            <p>No research has started. This scope has not been saved.</p>
+            <p>No research has started. Scope validation does not save a draft.</p>
           </> : <p>Your scope check will show how many requirement–candidate findings the assessment needs.</p>}
           <div className="note"><h3>Evidence before conclusions</h3><p>Findings will be met, unmet, unknown, or conflicting. Missing evidence stays unknown.</p></div>
-          <p className="help">This local foundation validates inputs only. Accounts, saved assessments, model calls, and MCP research are upcoming slices. No model or tool charges are incurred.</p>
+          <p className="help">Scope checks and saved drafts are available. Model calls and MCP research are upcoming slices. No model or tool charges are incurred.</p>
         </aside>
       </div>
       <footer>Use public or synthetic information only. Do not enter employer or confidential material.</footer>

@@ -1,0 +1,36 @@
+import { expect, test } from "@playwright/test";
+
+test("private routes reject anonymous requests and cross-origin mutations", async ({ request }) => {
+  const response = await request.get("/api/workspace/projects");
+  expect(response.status()).toBe(401);
+  expect(response.headers()["cache-control"]).toContain("no-store");
+  for (const path of ["/auth/sign-in", "/auth/sign-out", "/api/workspace/projects"]) {
+    const denied = await request.post(path, {
+      headers: { Origin: "https://untrusted.example" }, data: { name: "Unwanted project" },
+    });
+    expect(denied.status()).toBe(403);
+  }
+});
+
+test("bridge rejects unsupported routes, pagination and oversized JSON", async ({ request }) => {
+  expect((await request.get("/api/workspace/arbitrary-proxy")).status()).toBe(404);
+  expect((await request.get("/api/workspace/assessments/not-a-uuid")).status()).toBe(404);
+  for (const query of ["limit=101", "offset=10001", "limit=2&limit=3", "url=https://untrusted.example"]) {
+    expect((await request.get(`/api/workspace/projects?${query}`)).status()).toBe(400);
+  }
+  const headers = { Origin: "http://127.0.0.1:3000" };
+  expect((await request.post("/api/workspace/projects", { headers, data: "not-json" })).status()).toBe(415);
+  expect((await request.post("/api/workspace/projects", {
+    headers, data: { name: "x".repeat(512 * 1024) },
+  })).status()).toBe(413);
+  const anonymous = await request.get("/api/workspace/projects", { headers: { Authorization: "Bearer fabricated" } });
+  expect(anonymous.status()).toBe(401);
+});
+
+test("OAuth callback cannot authenticate without the initiating browser's verifier", async ({ request }) => {
+  const response = await request.get("/auth/callback?code=stolen&next=https://untrusted.example", { maxRedirects: 0 });
+  expect(response.status()).toBe(303);
+  expect(response.headers().location).toBe("http://127.0.0.1:3000/?auth=failed");
+  const session = await request.get("/api/auth/session");
+  expect(await session.json()).toMatchObject({ signed_in: false });
+});

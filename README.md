@@ -8,13 +8,13 @@ The AI Technical Vendor Intelligence product will compare scoped candidates agai
 
 A local Next.js form calls FastAPI and a small LangGraph intake graph. It validates 2–5 distinct candidates, preserves every requirement ID, and reports the number of requirement/candidate findings needed. Invalid/duplicate inputs are rejected. It performs no research, makes no model calls, and saves no data.
 
-Protected API endpoints now create/list projects and save/retrieve assessment drafts in PostgreSQL. They verify signed user JWTs and enforce project ownership. Writes and audit events commit together. Browser sign-in and save controls are not implemented yet; the form remains an unsaved scope preview.
+Protected API endpoints create/list projects and save/retrieve assessment drafts in PostgreSQL. They verify signed user JWTs and enforce project ownership. Writes and audit events commit together. The Next.js interface supports GitHub sign-in through Supabase, project creation, and saving/listing/opening read-only drafts. Sessions use server-managed HttpOnly cookies; browser JavaScript receives no tokens. Sign-in requires private configuration; anonymous scope validation remains available.
 
 Model routing/call accounting, MCP integrations, review/checkpoint recovery, and Langfuse/OTel instrumentation remain upcoming slices. Keep this development build on loopback until the hosted security and recovery gates pass. No verdicts or vendor facts are fabricated to make the preview look complete.
 
 ## Local development
 
-Requires Python 3.12+, uv 0.8.14, Node.js 22+, and npm 10.9.3. Dependency lockfiles are tracked. No API keys or paid services are required for this slice.
+Requires Python 3.12+, uv 0.8.14, Node.js 22+, and npm 10.9.3. Dependency lockfiles are tracked. Anonymous previews and automated tests need no provider credentials. Real GitHub login needs a configured Supabase project and publishable key; no paid model service is required.
 
 From `backend/`:
 
@@ -58,14 +58,14 @@ npm run build
 npm audit --audit-level=high
 ```
 
-For browser tests, keep the backend running, then run from `apps/web/`:
+For browser tests, set `TEST_DATABASE_URL` to a disposable PostgreSQL database with schema-create permission, then run from `apps/web/`:
 
 ```powershell
 npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright starts the frontend and tests actual Next.js → FastAPI → LangGraph requests. No live provider access is involved. Tests use synthetic candidate names and requirements. Full prompt/evidence evals will be added before researcher prompts are implemented.
+Playwright starts its own frontend on port 3000 and a test-only FastAPI/Auth fixture on port 8001; keep those ports free. It requires `uv sync --project backend --locked` first. Scope tests exercise LangGraph; signed-in tests exercise the official Supabase SDK, PKCE, the Next.js bridge, actual JWT verification, and real PostgreSQL migrations/ownership. The fixture creates a unique schema and removes it on graceful shutdown; discard the test database after the run if the process is interrupted. No live provider access or production authentication bypass is involved. Full prompt/evidence evals will be added before researcher prompts are implemented.
 
 ## Containers
 
@@ -91,5 +91,6 @@ The initial GitHub Actions workflow checks backend tests/lint/types, frontend li
 - [Build progress and verification](docs/build-progress.md)
 - [Manual Supabase/GitHub setup](docs/manual-setup.md)
 - [Owner-scoped persistence slice](docs/persistence-slice.md)
+- [Browser sign-in and drafts](docs/browser-drafts-slice.md)
 
 LangGraph orchestrates bounded reasoning steps. We start with one researcher rather than describing every graph node as an agent. Deterministic model routing and official-SDK MCP connections remain required capabilities, independent of agent count. No employer code, prompts, documents, data, or proprietary details belong in this public project.
