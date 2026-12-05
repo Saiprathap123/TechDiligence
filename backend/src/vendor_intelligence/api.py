@@ -2,6 +2,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
+from vendor_intelligence.chat_api import router as chat_router
 from vendor_intelligence.contracts import IntakeRequest, IntakeSummary
 from vendor_intelligence.database import PersistenceUnavailable
 from vendor_intelligence.drafts import ResourceNotFound
@@ -17,6 +18,7 @@ app = FastAPI(
     ),
 )
 app.include_router(router)
+app.include_router(chat_router)
 
 
 async def persistence_error(request: Request, error: Exception) -> JSONResponse:
