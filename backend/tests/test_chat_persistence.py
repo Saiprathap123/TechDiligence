@@ -3,11 +3,14 @@ from uuid import uuid4
 
 import pytest
 import test_persistence
+from chat_fakes import response as model_response
+from chat_fakes import summary
 from sqlalchemy import event, func, inspect, select, text
 from sqlalchemy.orm import Session
 
 from vendor_intelligence.api import app
 from vendor_intelligence.chat_api import get_provider
+from vendor_intelligence.intake import UnderstandingDecision
 
 pytestmark = pytest.mark.postgres
 
@@ -29,9 +32,11 @@ def provider(database, monkeypatch):
     class Provider:
         model = "synthetic-model"
 
-        async def stream(self, messages):
-            yield {"text": "What deployment do you prefer?"}
-            yield {"usage": {"input_tokens": 10, "output_tokens": 6}}
+        async def understand(self, messages, state):
+            return model_response("What deployment do you prefer?"), {
+                "input_tokens": 10,
+                "output_tokens": 6,
+            }
 
     app.dependency_overrides[get_provider] = lambda: Provider()
     yield
@@ -42,6 +47,51 @@ def events(response):
     return [
         json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")
     ]
+
+
+def test_review_state_survives_reload_and_replay_returns_its_original_version(clients, database):
+    from vendor_intelligence.chat_models import ChatRun, Conversation
+
+    class Provider:
+        model = "synthetic-model"
+
+        async def understand(self, messages, state):
+            if state is None:
+                return summary(messages), {"input_tokens": 20, "output_tokens": 30}
+            return UnderstandingDecision(intent="confirm", brief=None, reply=""), {
+                "input_tokens": 30,
+                "output_tokens": 10,
+            }
+
+    app.dependency_overrides[get_provider] = lambda: Provider()
+    client, other = clients
+    first_request = {"request_id": str(uuid4()), "message": "Observability with a $200 budget"}
+    first = events(client.post("/api/v1/chat/stream", json=first_request))
+    conversation = first[0]["conversation_id"]
+    original = first[-1]["intake"]
+    assert original["phase"] == "awaiting_confirmation"
+    loaded = client.get(f"/api/v1/chat/conversations/{conversation}").json()
+    assert loaded["intake"] == original
+    second = events(
+        client.post(
+            "/api/v1/chat/stream",
+            json={
+                "request_id": str(uuid4()),
+                "conversation_id": conversation,
+                "message": "That captures my needs; take the next step",
+            },
+        )
+    )
+    assert second[-1]["intake"]["phase"] == "execution_blocked"
+    assert second[-1]["intake"]["brief_id"] == original["brief_id"]
+    replay = events(client.post("/api/v1/chat/stream", json=first_request))
+    assert replay[-1]["intake"] == original
+    assert (
+        client.get(f"/api/v1/chat/conversations/{conversation}", headers=other).status_code == 404
+    )
+    with Session(database) as session:
+        assert session.scalar(select(Conversation)).intake["phase"] == "execution_blocked"
+        assert session.scalar(select(func.count()).select_from(ChatRun)) == 2
 
 
 def test_signed_in_chat_is_automatic_owned_and_idempotent(clients, database):
@@ -123,13 +173,13 @@ def test_followup_uses_server_history_and_route_is_committed_before_call(clients
     class Provider:
         model = "synthetic-model"
 
-        async def stream(self, messages):
+        async def understand(self, messages, state):
             with Session(database) as session:
                 running = session.scalar(select(ChatRun).where(ChatRun.status == "running"))
                 assert running.owner_id == OWNER
                 assert running.routing["selected_model"] == self.model
             seen.append([item.content for item in messages])
-            yield {"text": "What scale do you expect?"}
+            return model_response("What scale do you expect?"), {}
 
     app.dependency_overrides[get_provider] = lambda: Provider()
     client = clients[0]
@@ -174,9 +224,8 @@ def test_cancellation_closes_provider_and_records_cancelled_run(database):
     class Provider:
         model = "synthetic-model"
 
-        async def stream(self, messages):
+        async def understand(self, messages, state):
             try:
-                yield {"text": "Partial reply"}
                 await asyncio.sleep(60)
             finally:
                 closed.append(True)
@@ -186,7 +235,6 @@ def test_cancellation_closes_provider_and_records_cancelled_run(database):
         iterator = response.body_iterator
         assert '"type": "started"' in await anext(iterator)
         assert '"type": "stage"' in await anext(iterator)
-        assert '"type": "delta"' in await anext(iterator)
         task = asyncio.create_task(anext(iterator))
         await asyncio.sleep(0.02)
         task.cancel()
@@ -290,7 +338,15 @@ def test_existing_ten_turn_conversation_can_finish_with_an_owned_recap(clients, 
         )
         conversation_id = turn.conversation_id
         store.finish(OWNER, turn.run_id, "completed", "What budget?", {}, 1, None)
-    response = clients[0].post(
+
+    class Summarizer:
+        model = "synthetic-model"
+
+        async def understand(self, messages, state):
+            return summary(messages), {"input_tokens": 12, "output_tokens": 15}
+
+    app.dependency_overrides[get_provider] = lambda: Summarizer()
+    result_response = clients[0].post(
         "/api/v1/chat/stream",
         json={
             "request_id": str(uuid4()),
@@ -298,8 +354,8 @@ def test_existing_ten_turn_conversation_can_finish_with_an_owned_recap(clients, 
             "message": "A five-minute alert delay is acceptable",
         },
     )
-    assert response.status_code == 200
-    result = events(response)
+    assert result_response.status_code == 200
+    result = events(result_response)
     assert result[-1]["type"] == "completed"
     assert "A five-minute alert delay is acceptable" in "".join(
         item.get("text", "") for item in result
@@ -309,6 +365,7 @@ def test_existing_ten_turn_conversation_can_finish_with_an_owned_recap(clients, 
             select(ChatRun).where(ChatRun.user_input == "A five-minute alert delay is acceptable")
         )
         assert run.status == "completed"
-        assert run.routing["selected_provider"] == "internal"
-        assert run.routing["selected_model"] == "none"
-        assert run.usage == {}
+        assert run.routing["selected_provider"] == "groq"
+        assert run.routing["selected_model"] == "synthetic-model"
+        assert run.usage["output_tokens"] == 15
+        assert run.response_state["phase"] == "awaiting_confirmation"

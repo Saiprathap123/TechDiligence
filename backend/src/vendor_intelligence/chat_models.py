@@ -24,6 +24,7 @@ class Conversation(Base):
     owner_id: Mapped[UUID]
     title: Mapped[str] = mapped_column(Text)
     messages: Mapped[list[dict[str, str]]] = mapped_column(JSONB, default=list)
+    intake: Mapped[dict[str, object] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -49,6 +50,7 @@ class ChatRun(Base):
     status: Mapped[str] = mapped_column(Text, default="running")
     routing: Mapped[dict[str, str | int]] = mapped_column(JSONB)
     reply: Mapped[str | None] = mapped_column(Text)
+    response_state: Mapped[dict[str, object] | None] = mapped_column(JSONB)
     usage: Mapped[dict[str, int]] = mapped_column(JSONB, default=dict)
     error_code: Mapped[str | None] = mapped_column(Text)
     latency_ms: Mapped[int | None]

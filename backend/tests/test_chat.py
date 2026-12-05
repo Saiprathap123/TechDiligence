@@ -2,9 +2,13 @@ import json
 from uuid import uuid4
 
 import pytest
+from chat_fakes import response as model_response
+from chat_fakes import summary
 from fastapi.testclient import TestClient
 
 from vendor_intelligence.api import app
+from vendor_intelligence.chat_contracts import ChatMessage
+from vendor_intelligence.intake import UnderstandingDecision
 
 
 @pytest.fixture
@@ -15,9 +19,11 @@ def fake_provider():
         model = "synthetic-model"
         calls = 0
 
-        async def stream(self, messages):
+        planned = None
+
+        async def understand(self, messages, state):
             self.calls += 1
-            yield {"text": "What is your budget?"}
+            return self.planned or model_response(), {}
 
     provider = Provider()
     app.dependency_overrides[get_provider] = lambda: provider
@@ -67,12 +73,18 @@ def test_guest_never_opens_database_or_tracing(fake_provider, monkeypatch):
     assert client.get("/api/v1/chat/conversations").status_code == 401
 
 
-def test_tenth_answer_is_accepted_and_recapped_without_another_model_call(fake_provider):
+def test_tenth_answer_can_be_understood_without_a_history_rejection(fake_provider):
     history = [
         {"role": "user", "content": "An analytics application; budget not sure"},
         {"role": "assistant", "content": "What scale?"},
     ] * 10
-    response = TestClient(app).post(
+    fake_provider.planned = summary(
+        [
+            *[ChatMessage.model_validate(item) for item in history],
+            ChatMessage(role="user", content="Alerts within five minutes are fine"),
+        ]
+    )
+    result = TestClient(app).post(
         "/api/v1/chat/stream",
         json={
             "request_id": str(uuid4()),
@@ -80,59 +92,80 @@ def test_tenth_answer_is_accepted_and_recapped_without_another_model_call(fake_p
             "history": history,
         },
     )
-    assert response.status_code == 200
+    assert result.status_code == 200
     events = [
-        json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")
+        json.loads(line[6:]) for line in result.text.splitlines() if line.startswith("data: ")
     ]
     reply = "".join(item.get("text", "") for item in events)
     assert "Alerts within five minutes are fine" in reply
-    assert "unknown" in reply
+    assert "unresolved" in reply
     assert "research is not connected" in reply
     assert events[-1]["type"] == "completed"
+    assert fake_provider.calls == 1
+
+
+def test_model_summary_then_natural_confirmation_preserves_the_same_brief(fake_provider):
+    text = "Compare platforms with a $200 budget"
+    fake_provider.planned = summary([ChatMessage(role="user", content=text)])
+    client = TestClient(app)
+    first = client.post("/api/v1/chat/stream", json={"request_id": str(uuid4()), "message": text})
+    events = [json.loads(line[6:]) for line in first.text.splitlines() if line.startswith("data: ")]
+    reply = "".join(item.get("text", "") for item in events)
+    completed = events[-1]
+    assert completed["intake"]["phase"] == "awaiting_confirmation"
+    history = [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
+    fake_provider.planned = UnderstandingDecision(intent="confirm", brief=None, reply="")
+    second = client.post(
+        "/api/v1/chat/stream",
+        json={
+            "request_id": str(uuid4()),
+            "message": "That captures my needs; let's take the next step",
+            "history": history,
+            "state_token": completed["state_token"],
+        },
+    )
+    events = [
+        json.loads(line[6:]) for line in second.text.splitlines() if line.startswith("data: ")
+    ]
+    assert events[-1]["type"] == "completed"
+    assert events[-1]["intake"]["phase"] == "execution_blocked"
+    assert events[-1]["intake"]["brief_id"] == completed["intake"]["brief_id"]
+    assert events[-1]["intake"]["brief"] == completed["intake"]["brief"]
+    assert "cannot start" in second.text
+
+
+def test_tampered_guest_review_state_is_rejected_before_a_model_call(fake_provider):
+    result = TestClient(app).post(
+        "/api/v1/chat/stream",
+        json={
+            "request_id": str(uuid4()),
+            "message": "Continue with that decision",
+            "state_token": "forged-state",
+        },
+    )
+    assert result.status_code == 422
+    assert result.json()["detail"]["code"] == "invalid_chat_state"
     assert fake_provider.calls == 0
 
 
-def test_intake_stops_questioning_after_five_answers(fake_provider):
-    history = []
-    for index in range(7):
-        message = f"Synthetic requirement {index}"
-        response = TestClient(app).post(
-            "/api/v1/chat/stream",
-            json={
-                "request_id": str(uuid4()),
-                "message": message,
-                "history": history,
-            },
-        )
-        events = [
-            json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")
-        ]
-        reply = "".join(item.get("text", "") for item in events)
-        assert events[-1]["type"] == "completed"
-        history.extend(
-            [{"role": "user", "content": message}, {"role": "assistant", "content": reply}]
-        )
-    assert fake_provider.calls == 5
-    assert "Synthetic requirement 6" in reply
-
-
 @pytest.mark.parametrize(
-    "mode", ["oversize", "empty", "unexpected", "timeout", "multiple_questions"]
+    "mode", ["oversize", "empty", "unexpected", "timeout", "unsupported_source"]
 )
 def test_failed_stream_is_not_completed_and_does_not_leak_errors(fake_provider, mode):
-    async def broken(messages):
+    async def broken(messages, state):
         if mode == "oversize":
-            yield {"text": "a" * 6001}
-        elif mode == "unexpected":
+            return model_response("a" * 6001), {}
+        if mode == "unexpected":
             raise RuntimeError("sensitive provider diagnostic")
-        elif mode == "timeout":
+        if mode == "timeout":
             raise TimeoutError("sensitive provider diagnostic")
-        elif mode == "multiple_questions":
-            yield {"text": "What scale? What budget?"}
-        else:
-            yield {"text": ""}
+        if mode == "unsupported_source":
+            result = summary(messages)
+            result.brief.items[0].source_quote = "fabricated external evidence"
+            return result, {}
+        return model_response(""), {}
 
-    fake_provider.stream = broken
+    fake_provider.understand = broken
     response = TestClient(app).post(
         "/api/v1/chat/stream",
         json={
@@ -243,10 +276,8 @@ def test_guest_chat_streams_without_a_database(monkeypatch):
     class Provider:
         model = "synthetic-model"
 
-        async def stream(self, messages):
-            yield {"text": "What is your "}
-            yield {"text": "budget?"}
-            yield {"usage": {"input_tokens": 8, "output_tokens": 5}}
+        async def understand(self, messages, state):
+            return model_response(), {"input_tokens": 8, "output_tokens": 5}
 
     monkeypatch.delenv("DATABASE_URL", raising=False)
     app.dependency_overrides[get_provider] = lambda: Provider()

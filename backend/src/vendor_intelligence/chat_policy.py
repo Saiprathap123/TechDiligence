@@ -1,24 +1,17 @@
 from vendor_intelligence.chat_contracts import ChatMessage
+from vendor_intelligence.intake import SUMMARY_PROMPT_VERSION, IntakeState
 
 MAX_TURNS = 20
-MAX_CLARIFYING_TURNS = 5
 
 
-def recap_due(messages: list[ChatMessage]) -> bool:
-    return sum(item.role == "assistant" for item in messages) >= MAX_CLARIFYING_TURNS
-
-
-def routing_for(messages: list[ChatMessage], route: dict[str, str | int]) -> dict[str, str | int]:
-    if not recap_due(messages):
-        return route
+def routing_for(
+    messages: list[ChatMessage], route: dict[str, str | int], state: IntakeState | None = None
+) -> dict[str, str | int]:
     return {
         **route,
-        "task_type": "requirements_recap",
-        "selected_provider": "internal",
-        "selected_model": "none",
-        "reason": "Bounded interview complete; verbatim recap",
-        "expected_capability": "verbatim recap",
-        "budget_class": "no_model_call",
-        "max_output_tokens": 0,
-        "prompt_version": "verbatim-recap-v1",
+        "task_type": "requirements_understanding",
+        "reason": "Configured model interprets the conversation and current review state",
+        "expected_capability": "structured understanding and conversational intent",
+        "max_output_tokens": 2048,
+        "prompt_version": SUMMARY_PROMPT_VERSION,
     }

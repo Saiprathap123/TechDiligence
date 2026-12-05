@@ -30,6 +30,7 @@ from vendor_intelligence.chat_policy import routing_for
 from vendor_intelligence.chat_store import ChatConflict, ChatLimit, ChatStore, Turn
 from vendor_intelligence.chat_tracing import trace_turn
 from vendor_intelligence.database import get_engine
+from vendor_intelligence.intake import IntakeState, read_guest_state, sign_guest_state
 
 router = APIRouter(prefix="/api/v1/chat", tags=["agent chat"])
 slots = threading.BoundedSemaphore(2)
@@ -133,11 +134,26 @@ async def chat(
             if request.conversation_id is not None:
                 raise HTTPException(404, "Conversation not found")
             messages = [*request.history, ChatMessage(role="user", content=request.message)]
+            try:
+                intake = (
+                    read_guest_state(request.state_token, request.history)
+                    if request.state_token
+                    else None
+                )
+            except ValueError:
+                raise HTTPException(
+                    422,
+                    detail={
+                        "code": "invalid_chat_state",
+                        "message": "Temporary conversation state changed; start a new chat",
+                    },
+                ) from None
             turn = Turn(
                 uuid4(),
                 None,
                 messages,
-                routing_for(messages, routing),
+                routing_for(messages, routing, intake),
+                intake=intake,
             )
     except IntegrityError as error:
         slots.release()
@@ -199,6 +215,7 @@ async def chat(
     async def stream() -> AsyncIterator[str]:
         nonlocal usage, status, error_code
         reply = ""
+        outcome = turn.intake
         try:
             yield encode_event(
                 {
@@ -210,7 +227,14 @@ async def chat(
             if turn.replay_reply is not None:
                 status = "completed"
                 yield encode_event({"type": "delta", "text": turn.replay_reply})
-                yield encode_event({"type": "completed", "usage": turn.replay_usage or {}})
+                yield encode_event(
+                    {
+                        "type": "completed",
+                        "usage": turn.replay_usage or {},
+                        "intake": outcome.model_dump(mode="json") if outcome else None,
+                        "state_token": None,
+                    }
+                )
                 return
             async with asyncio.timeout(45):
                 with (
@@ -219,10 +243,13 @@ async def chat(
                     else nullcontext()
                 ):
                     async for event in chat_graph.astream(
-                        {"messages": turn.messages},
+                        {"messages": turn.messages, "intake": turn.intake},
                         context=ChatContext(provider),
                         stream_mode="custom",
                     ):
+                        if event.get("type") == "intake":
+                            outcome = IntakeState.model_validate(event["state"])
+                            continue
                         if event.get("type") == "delta":
                             reply += event["text"]
                         if event.get("type") == "usage":
@@ -240,9 +267,24 @@ async def chat(
                         usage,
                         int((time.perf_counter() - started) * 1000),
                         None,
+                        outcome,
                     )
                 status = "completed"
-            yield encode_event({"type": "completed", "usage": usage})
+            token = (
+                sign_guest_state(
+                    outcome, [*turn.messages, ChatMessage(role="assistant", content=reply)]
+                )
+                if owner is None and outcome is not None
+                else None
+            )
+            yield encode_event(
+                {
+                    "type": "completed",
+                    "usage": usage,
+                    "intake": outcome.model_dump(mode="json") if outcome else None,
+                    "state_token": token,
+                }
+            )
         except (TimeoutError, APITimeoutError):
             status, error_code = "failed", "timeout"
             yield encode_event(

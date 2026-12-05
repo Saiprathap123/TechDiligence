@@ -1,0 +1,156 @@
+import hashlib
+import json
+import secrets
+from datetime import UTC, datetime, timedelta
+from typing import Literal
+from uuid import UUID, uuid4
+
+import jwt
+from pydantic import BaseModel, ConfigDict, Field
+
+from vendor_intelligence.chat_contracts import ChatMessage
+
+SUMMARY_PROMPT_VERSION = "intake-understanding-v1"
+_guest_key = secrets.token_bytes(32)
+_audience = "techdiligence:guest-intake-state"
+
+
+class BriefItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    topic: str = Field(min_length=1, max_length=80)
+    understanding: str = Field(min_length=1, max_length=350)
+    kind: Literal["constraint", "preference", "context", "unknown"] = Field(
+        description="Constraint only for an explicit non-negotiable must/required/hard cap. "
+        "Preference for should/prefer/maybe. Context for forecasts, target ranges and "
+        "descriptive facts, including expected requests/day. Unknown for uncertainty."
+    )
+    source_index: int = Field(ge=0, le=38)
+    source_quote: str = Field(
+        min_length=1,
+        max_length=300,
+        description="Copy an exact substring from the cited user message; "
+        "never add punctuation or rewrite the source.",
+    )
+
+
+class Brief(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[BriefItem] = Field(min_length=1, max_length=10)
+
+
+class UnderstandingDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    intent: Literal["confirm", "respond"]
+    brief: Brief | None
+    reply: str = Field(max_length=1200)
+
+
+class DecisionEnvelope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: UnderstandingDecision
+
+
+class IntakeState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    brief_id: UUID
+    phase: Literal["awaiting_confirmation", "execution_blocked"]
+    brief: Brief
+
+
+def verify_brief(brief: Brief, messages: list[ChatMessage]) -> None:
+    for item in brief.items:
+        if item.source_index >= len(messages):
+            raise ValueError("Summary source is missing")
+        source = messages[item.source_index]
+        if item.source_quote not in source.content:
+            # Only remove invented trailing punctuation when the remaining words
+            # are an exact source substring. Persist the actual matching excerpt.
+            candidate = item.source_quote.rstrip(".!?,;: \t\r\n")
+            if candidate and candidate in source.content:
+                item.source_quote = candidate
+        if source.role != "user" or item.source_quote not in source.content:
+            raise ValueError("Summary item must cite supplied user context")
+    if len({item.topic.strip().casefold() for item in brief.items}) != len(brief.items):
+        raise ValueError("Summary topics must be consolidated")
+
+
+def apply_decision(
+    decision: UnderstandingDecision, state: IntakeState | None, messages: list[ChatMessage]
+) -> tuple[str, IntakeState | None]:
+    if decision.brief is not None:
+        if decision.intent == "confirm":
+            raise ValueError("Confirmation cannot silently replace the reviewed brief")
+        verify_brief(decision.brief, messages)
+        snapshot = IntakeState(
+            brief_id=uuid4(), phase="awaiting_confirmation", brief=decision.brief
+        )
+        structured = render_brief(snapshot.brief)
+        text = f"{decision.reply.strip()}\n\n{structured}" if decision.reply.strip() else structured
+        return text if len(text) <= 6000 else structured, snapshot
+    if decision.intent == "respond":
+        if not decision.reply.strip():
+            raise ValueError("An answer is required")
+        return decision.reply, state
+    if state is None or decision.reply:
+        raise ValueError("A reviewed brief is required before confirmation")
+    snapshot = state.model_copy(update={"phase": "execution_blocked"})
+    return (
+        "Your requirements are confirmed. Vendor research is not connected in this build, "
+        "so I cannot start an assessment yet. No vendor research or recommendation has "
+        "been produced. You can send corrections to revise the confirmed brief."
+    ), snapshot
+
+
+def render_brief(brief: Brief) -> str:
+    labels = {
+        "constraint": "Requirement",
+        "preference": "Preference",
+        "context": "Context",
+        "unknown": "Unknown",
+    }
+    lines = [f"{item.topic} ({labels[item.kind]}): {item.understanding}" for item in brief.items]
+    return (
+        "Here's what I understand:\n\n"
+        + "\n\n".join(lines)
+        + "\n\nThese are my interpretations of your input, not verified vendor or legal facts. "
+        "Unknown details remain unresolved. Confirm this understanding or send corrections. "
+        "Vendor research is not connected in this build."
+    )
+
+
+def history_hash(messages: list[ChatMessage]) -> str:
+    data = json.dumps(
+        [message.model_dump() for message in messages], sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def sign_guest_state(state: IntakeState, messages: list[ChatMessage]) -> str:
+    return jwt.encode(
+        {
+            "state": state.model_dump(mode="json"),
+            "history": history_hash(messages),
+            "aud": _audience,
+            "exp": datetime.now(UTC) + timedelta(hours=1),
+        },
+        _guest_key,
+        algorithm="HS256",
+    )
+
+
+def read_guest_state(token: str, messages: list[ChatMessage]) -> IntakeState:
+    try:
+        data = jwt.decode(
+            token,
+            _guest_key,
+            algorithms=["HS256"],
+            audience=_audience,
+            options={"require": ["exp", "aud", "history", "state"]},
+        )
+        if data["history"] != history_hash(messages):
+            raise ValueError("Conversation context changed")
+        state = IntakeState.model_validate(data["state"])
+        verify_brief(state.brief, messages)
+        return state
+    except (jwt.PyJWTError, KeyError, TypeError) as error:
+        raise ValueError("Temporary conversation state is invalid or expired") from error

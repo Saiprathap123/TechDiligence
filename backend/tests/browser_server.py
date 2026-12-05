@@ -18,6 +18,8 @@ import jwt
 import uvicorn
 from alembic import command
 from alembic.config import Config
+from chat_fakes import response as model_response
+from chat_fakes import summary
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -28,6 +30,7 @@ from vendor_intelligence import auth, chat_api
 from vendor_intelligence.api import app
 from vendor_intelligence.auth import TokenVerifier
 from vendor_intelligence.database import get_engine
+from vendor_intelligence.intake import UnderstandingDecision
 
 ISSUER = "https://synthetic-auth.example/auth/v1"
 ORIGIN = os.environ.get("BROWSER_TEST_ORIGIN", "http://127.0.0.1:3000")
@@ -75,13 +78,21 @@ class SyntheticChatProvider:
 
     model = "synthetic-model"
 
-    async def stream(self, messages):
+    async def understand(self, messages, state):
         if "fixture provider failure" in messages[-1].content:
             raise ValueError("sensitive test diagnostic")
-        yield {"text": "What deployment "}
         await asyncio.sleep(30 if "fixture slow response" in messages[-1].content else 1.5)
-        yield {"text": "do you prefer?"}
-        yield {"usage": {"input_tokens": 12, "output_tokens": 7}}
+        if messages[-1].content.startswith("fixture summarize"):
+            return summary(messages), {"input_tokens": 12, "output_tokens": 7}
+        if messages[-1].content.startswith("fixture confirm"):
+            return UnderstandingDecision(intent="confirm", brief=None, reply=""), {
+                "input_tokens": 12,
+                "output_tokens": 7,
+            }
+        return model_response("What deployment do you prefer?"), {
+            "input_tokens": 12,
+            "output_tokens": 7,
+        }
 
 
 def user(subject):

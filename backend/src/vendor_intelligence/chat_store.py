@@ -9,6 +9,7 @@ from vendor_intelligence.chat_contracts import ChatMessage, ChatRequest
 from vendor_intelligence.chat_models import ChatActivity, ChatRun, Conversation
 from vendor_intelligence.chat_policy import MAX_TURNS, routing_for
 from vendor_intelligence.drafts import ResourceNotFound
+from vendor_intelligence.intake import IntakeState
 
 
 class ChatConflict(Exception):
@@ -27,6 +28,7 @@ class Turn:
     routing: dict[str, str | int]
     replay_reply: str | None = None
     replay_usage: dict[str, int] | None = None
+    intake: IntakeState | None = None
 
 
 class ChatStore:
@@ -34,7 +36,7 @@ class ChatStore:
         self.engine = engine
 
     def prepare(self, owner: UUID, request: ChatRequest, routing: dict[str, str | int]) -> Turn:
-        if request.history:
+        if request.history or request.state_token:
             raise ValueError("Signed-in history is managed by the server")
         with Session(self.engine, expire_on_commit=False) as session, session.begin():
             existing = session.scalar(
@@ -57,6 +59,9 @@ class ChatStore:
                     existing.routing,
                     existing.reply,
                     existing.usage,
+                    intake=IntakeState.model_validate(existing.response_state)
+                    if existing.response_state
+                    else None,
                 )
             if request.conversation_id:
                 conversation = session.scalar(
@@ -97,19 +102,22 @@ class ChatStore:
             messages.append(ChatMessage(role="user", content=request.message))
             if sum(len(item.content) for item in messages) > 24000:
                 raise ChatLimit
+            intake = (
+                IntakeState.model_validate(conversation.intake) if conversation.intake else None
+            )
             run = ChatRun(
                 owner_id=owner,
                 request_id=request.request_id,
                 conversation_id=conversation.id,
                 user_input=request.message,
-                routing=routing_for(messages, routing),
+                routing=routing_for(messages, routing, intake),
             )
             session.add(run)
             conversation.messages = [item.model_dump() for item in messages]
             session.flush()
             session.add(ChatActivity(actor_id=owner, run_id=run.id, event_type="run.started"))
             session.flush()
-            return Turn(run.id, conversation.id, messages, run.routing)
+            return Turn(run.id, conversation.id, messages, run.routing, intake=intake)
 
     def finish(
         self,
@@ -120,6 +128,7 @@ class ChatStore:
         usage: dict[str, int],
         latency_ms: int,
         error_code: str | None,
+        intake: IntakeState | None = None,
     ) -> None:
         with Session(self.engine) as session, session.begin():
             run = session.scalar(
@@ -137,6 +146,7 @@ class ChatStore:
             )
             if status == "completed":
                 run.reply = reply
+                run.response_state = intake.model_dump(mode="json") if intake else None
                 conversation = session.get(Conversation, run.conversation_id)
                 if conversation is None:
                     raise ResourceNotFound
@@ -144,6 +154,8 @@ class ChatStore:
                     *conversation.messages,
                     {"role": "assistant", "content": reply},
                 ]
+                if intake is not None:
+                    conversation.intake = intake.model_dump(mode="json")
             session.add(ChatActivity(actor_id=owner, run_id=run.id, event_type=f"run.{status}"))
 
     def history(self, owner: UUID, limit: int, offset: int) -> list[dict[str, object]]:
@@ -180,4 +192,5 @@ class ChatStore:
                 "title": row.title,
                 "messages": row.messages,
                 "last_run_status": last_status,
+                "intake": row.intake,
             }
