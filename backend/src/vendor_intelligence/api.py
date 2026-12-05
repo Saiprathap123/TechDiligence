@@ -13,7 +13,8 @@ app = FastAPI(
     title="AI Technical Vendor Intelligence",
     version="0.1.0",
     description=(
-        "Intake preview and owner-scoped drafts. Research is not enabled. "
+        "Streamed requirements clarification with optional authentication and automatic "
+        "owner-scoped conversation history. Vendor research is not enabled. "
         "Persistent routes require configured PostgreSQL and signed user authentication."
     ),
 )

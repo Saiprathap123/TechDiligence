@@ -22,6 +22,8 @@ Verification: 50 backend tests passed with real disposable PostgreSQL; Ruff and 
 
 Next feature: evidence acquisition for one bounded decision using one researcher, permission-checked sources, persisted evidence provenance, and frozen evidence evals. Verification and comparison follow; specialist agents require measured benefit. Do not label this intake conversation as completed vendor research or a multi-agent research platform.
 
+Local handoff: the additive migration was applied only to the verified loopback development database (`127.0.0.1:5433/techdiligence`), and the identified workspace backend was restarted on port 8000 with the private root environment. The existing frontend remains on port 3000. No hosted migration or deployment was performed. Review at commit `a57faaf` confirmed that removing the conversation-owner guard makes its regression fail; the original source was restored. Migration lockdown also passed with simulated browser-role default grants, rather than only an empty privilege setup.
+
 Current direction (2026-12-05): [chat-first platform plan](chat-first-platform-plan.md) supersedes the manual form/project/save interaction and its delivery order in this document. Groq free quota is the initial model-provider direction. A chat agent with actual streamed execution is the next vertical slice; this remains target functionality.
 Status: target plan for discussion; the user authorized the initial local build on 2026-12-04. See [build progress](build-progress.md) for the implemented slice. Publication and paid usage remain unapproved.
 
