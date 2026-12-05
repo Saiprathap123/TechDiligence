@@ -6,21 +6,22 @@ The AI Technical Vendor Intelligence product will compare scoped candidates agai
 
 ## Current working slice
 
-A local Next.js form calls FastAPI and a small LangGraph intake graph. It validates 2–5 distinct candidates, preserves every requirement ID, and reports the number of requirement/candidate findings needed. Invalid/duplicate inputs are rejected. It performs no research, makes no model calls, and saves no data.
+A chat interface streams real Groq replies through FastAPI and LangGraph, with live execution status and cancellation. This slice asks one requirements question at a time; vendor research, evidence verification, and recommendations are not connected yet.
 
-Protected API endpoints create/list projects and save/retrieve assessment drafts in PostgreSQL. They verify signed user JWTs and enforce project ownership. Writes and audit events commit together. The Next.js interface supports GitHub sign-in through Supabase, project creation, and saving/listing/opening read-only drafts. Sessions use server-managed HttpOnly cookies; browser JavaScript receives no tokens. Sign-in requires private configuration; anonymous scope validation remains available.
+Sign-in is optional. Guests keep messages only in active browser/request memory, with no PostgreSQL history or Langfuse export. Signed-in conversations, routing decisions, run status, token usage, latency, and activity are stored automatically in PostgreSQL with owner isolation. Sessions use server-managed HttpOnly cookies; browser JavaScript receives no tokens. Project creation, manual save, and the scope form have been removed from the main interface. Earlier project/draft API endpoints remain available for compatibility.
 
-Model routing/call accounting, MCP integrations, review/checkpoint recovery, and Langfuse/OTel instrumentation remain upcoming slices. Keep this development build on loopback until the hosted security and recovery gates pass. No verdicts or vendor facts are fabricated to make the preview look complete.
+The initial deterministic route uses Groq `openai/gpt-oss-120b`, with 512 output tokens, a 45-second turn deadline, no retries/fallback, ten turns per conversation, and two concurrent executions per process. The smaller 20B model failed intake evals and is not enabled. Langfuse's OTel-backed SDK can export signed-in metadata when privately configured; hosted export is not yet verified. MCP, research, durable workers/checkpoint recovery, and multi-provider routing are subsequent features. Keep this development build on loopback until hosted security, global abuse controls, and recovery gates pass.
 
 ## Local development
 
-Requires Python 3.12+, uv 0.8.14, Node.js 22+, and npm 10.9.3. Dependency lockfiles are tracked. Anonymous previews and automated tests need no provider credentials. Real GitHub login needs a configured Supabase project and publishable key; no paid model service is required.
+Requires Python 3.12+, uv 0.8.14, Node.js 22+, and npm 10.9.3. Dependency lockfiles are tracked. Chat needs a personal Groq key in the ignored root `.env`; automated tests use a synthetic provider and need no model credentials. Real GitHub login needs configured Supabase settings. Free quota depends on your Groq account; the app cannot control provider billing configuration.
 
 From `backend/`:
 
 ```powershell
 uv sync --locked
-uv run uvicorn vendor_intelligence.api:app --host 127.0.0.1 --port 8000
+uv run --env-file ../.env alembic upgrade head
+uv run --env-file ../.env uvicorn vendor_intelligence.api:app --host 127.0.0.1 --port 8000
 ```
 
 In a second terminal, from `apps/web/`:
@@ -30,9 +31,9 @@ npm ci --ignore-scripts
 npm run dev
 ```
 
-Open [the local UI](http://127.0.0.1:3000). API schema: [local OpenAPI UI](http://127.0.0.1:8000/docs). The frontend proxies scope validation to the local API. `INTERNAL_API_ORIGIN` is server-controlled, read when Next.js builds; never take it from user input. Dependency install scripts are disabled by `.npmrc`; this slice needs no package lifecycle scripts.
+Open [the local UI](http://127.0.0.1:3000). API schema: [local OpenAPI UI](http://127.0.0.1:8000/docs). The frontend forwards chat through a same-origin streaming bridge. `INTERNAL_API_ORIGIN` is server-controlled; never take it from user input. Dependency install scripts are disabled by `.npmrc`.
 
-To use private root `.env` settings with the native backend, run `uv run --env-file ../.env uvicorn vendor_intelligence.api:app --host 127.0.0.1 --port 8000` from `backend/`. Missing database/auth settings disable protected routes with 503; a missing bearer token returns 401. The preview and liveness route do not need these settings. See [manual setup](docs/manual-setup.md) and [persistent API contracts](docs/persistence-slice.md).
+Missing database/auth settings disable protected routes with 503; guest chat needs only Groq configuration. Use `http://127.0.0.1:3000` consistently with the configured Supabase redirects. Set Next.js server-only auth variables in `apps/web/.env.local`; keep the Groq key in root `.env`, never a frontend/public variable. See [manual setup](docs/manual-setup.md).
 
 If uv's default cache is unavailable in a restricted environment, point `UV_CACHE_DIR` to an ignored workspace directory. The build session installed a workspace-local Python under `.tools/python`; that toolchain is not part of the source repository.
 
@@ -65,7 +66,9 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright starts its own frontend on port 3000 and a test-only FastAPI/Auth fixture on port 8001; keep those ports free. It requires `uv sync --project backend --locked` first. Scope tests exercise LangGraph; signed-in tests exercise the official Supabase SDK, PKCE, the Next.js bridge, actual JWT verification, and real PostgreSQL migrations/ownership. The fixture creates a unique schema and removes it on graceful shutdown; discard the test database after the run if the process is interrupted. No live provider access or production authentication bypass is involved. Full prompt/evidence evals will be added before researcher prompts are implemented.
+Playwright starts its own frontend on port 3000 and a test-only FastAPI/Auth fixture on port 8001; keep those ports free. `BROWSER_TEST_ORIGIN=http://127.0.0.1:3001` selects another frontend port. It requires `uv sync --project backend --locked` first. Tests exercise streamed LangGraph execution, guest privacy, cancellation, automatic signed-in history, PKCE, JWT verification, PostgreSQL migrations/ownership, and responsive layouts. The synthetic model override exists only in the test server. The fixture removes its unique schema on graceful shutdown; discard the test database after an interrupted run.
+
+The frozen synthetic intake corpus is `backend/evals/chat_cases.json`. From the repo root, `uv run --project backend --env-file .env python backend/evals/run_chat.py --live` explicitly permits four bounded model calls. Review the answers against the included rubrics; lexical checks alone do not prove faithfulness. Research evals will use a separate permission-checked evidence corpus before research ships.
 
 ## Containers
 
