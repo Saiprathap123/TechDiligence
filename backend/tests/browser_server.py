@@ -29,7 +29,7 @@ from vendor_intelligence.auth import TokenVerifier
 from vendor_intelligence.database import get_engine
 
 ISSUER = "https://synthetic-auth.example/auth/v1"
-ORIGIN = "http://127.0.0.1:3000"
+ORIGIN = os.environ.get("BROWSER_TEST_ORIGIN", "http://127.0.0.1:3000")
 PRIVATE = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 PUBLIC = jwt.PyJWK.from_json(jwt.algorithms.RSAAlgorithm.to_jwk(PRIVATE.public_key()))
 codes: dict[str, tuple[str, str]] = {}

@@ -14,6 +14,8 @@ Scope: GitHub sign-in through Supabase Auth, a project list/create form, and sav
 
 Sign in → select/create a project → fill or validate scope → save a new draft → reload saved drafts → open a draft's read-only detail. Existing drafts are immutable; opening one must not silently flatten or drop requirement IDs/weights/context when copying into the simplified intake form. Sign-out removes private workspace state. Failed writes never show a success message or retry automatically.
 
+Users may also fill the scope before signing in. Immediately before leaving for OAuth, the app stores only the raw scope fields in this tab's `sessionStorage`, with a 30-minute recovery window. On return (including cancelled sign-in), the app consumes/removes that entry, validates its version/type/size/age, restores exact partial text, and marks it unsaved. An empty or invalid form does not block sign-in; unavailable storage blocks navigation when there are inputs to protect. Auth tokens never enter this storage. This is temporary navigation recovery, not autosave or a substitute for PostgreSQL drafts. Closing the tab clears its session storage; expired entries are discarded when read.
+
 ## Acceptance and verification
 
 1. Anonymous scope validation still passes existing browser tests; protected bridge routes reject anonymous requests.
@@ -28,3 +30,4 @@ Sign in → select/create a project → fill or validate scope → save a new dr
 - [Supabase GitHub OAuth](https://supabase.com/docs/guides/auth/social-sign-in/auth-github): server PKCE start/callback and provider configuration.
 - [Supabase advanced SSR guide](https://supabase.com/docs/guides/auth/server-side/advanced-guide): refresh, cookie propagation, and local sign-out scope.
 - Installed Next.js docs: `app/getting-started/route-handlers.md` and `app/api-reference/functions/cookies.md` for request handlers and response cookie writes.
+- [HTML Web Storage specification](https://html.spec.whatwg.org/multipage/webstorage.html#the-sessionstorage-attribute): navigation recovery uses the window's session storage and handles unavailable storage.

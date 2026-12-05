@@ -1,7 +1,8 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Intake } from "../lib/draft-contracts";
+import { preserveScope, takeScope } from "../lib/intake-recovery";
 import SavedWorkspace from "./saved-workspace";
 
 type Summary = {
@@ -19,6 +20,20 @@ export default function Home() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const form = useRef<HTMLFormElement>(null);
+  const restoredNotice = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    if (!form.current) return;
+    const restored = takeScope();
+    if (!restored) return;
+    for (const [name, value] of Object.entries(restored)) {
+      const control = form.current.elements.namedItem(name);
+      if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement || control instanceof HTMLSelectElement) {
+        control.value = value;
+      }
+    }
+    if (restoredNotice.current) restoredNotice.current.hidden = false;
+  }, []);
 
   function readIntake(): Intake | null {
     if (!form.current?.reportValidity()) return null;
@@ -70,10 +85,14 @@ export default function Home() {
         <h1>What does your technology need to prove?</h1>
         <p>Define the candidates and requirements first. Every requirement will need an evidence-backed verdict for each candidate.</p>
       </section>
-      <SavedWorkspace readIntake={readIntake} />
+      <SavedWorkspace readIntake={readIntake} beforeSignIn={() => {
+        if (form.current) preserveScope(form.current);
+      }} />
       <div className="workspace">
         <form ref={form} onSubmit={validate} onChange={() => setSummary(null)}>
           <h2>Assessment scope</h2>
+          <p ref={restoredNotice} role="status" hidden>Your unsaved scope was restored. Save a draft to keep it in your project.</p>
+          <p className="help">Unsaved inputs can be restored in this tab for 30 minutes after starting sign-in.</p>
           <label htmlFor="title">Decision title</label>
           <input id="title" name="title" required maxLength={200} placeholder="For example, choose a database for our application" />
           <label htmlFor="entry_point">Starting point</label>
