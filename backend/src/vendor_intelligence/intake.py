@@ -1,3 +1,5 @@
+"""Structured agent understanding, provenance, and review-state transitions."""
+
 import hashlib
 import json
 import secrets
@@ -8,7 +10,7 @@ from uuid import UUID, uuid4
 import jwt
 from pydantic import BaseModel, ConfigDict, Field
 
-from vendor_intelligence.chat_contracts import ChatMessage
+from vendor_intelligence.chat_contracts import MAX_TURNS, ChatMessage
 
 SUMMARY_PROMPT_VERSION = "intake-understanding-v1"
 _guest_key = secrets.token_bytes(32)
@@ -24,7 +26,7 @@ class BriefItem(BaseModel):
         "Preference for should/prefer/maybe. Context for forecasts, target ranges and "
         "descriptive facts, including expected requests/day. Unknown for uncertainty."
     )
-    source_index: int = Field(ge=0, le=38)
+    source_index: int = Field(ge=0, le=2 * (MAX_TURNS - 1))
     source_quote: str = Field(
         min_length=1,
         max_length=300,

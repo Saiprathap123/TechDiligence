@@ -19,6 +19,7 @@ from starlette.types import Receive, Scope, Send
 
 from vendor_intelligence.auth import bearer, current_user
 from vendor_intelligence.chat_agent import (
+    MAX_OUTPUT_TOKENS,
     PROMPT_VERSION,
     ChatContext,
     ChatProvider,
@@ -26,7 +27,6 @@ from vendor_intelligence.chat_agent import (
     configured_provider,
 )
 from vendor_intelligence.chat_contracts import ChatMessage, ChatRequest
-from vendor_intelligence.chat_policy import routing_for
 from vendor_intelligence.chat_store import ChatConflict, ChatLimit, ChatStore, Turn
 from vendor_intelligence.chat_tracing import trace_turn
 from vendor_intelligence.database import get_engine
@@ -115,13 +115,13 @@ async def chat(
         raise HTTPException(429, "Chat capacity is busy; try again shortly")
     store: ChatStore | None = None
     routing: dict[str, str | int] = {
-        "task_type": "requirements_clarification",
+        "task_type": "requirements_understanding",
         "selected_provider": "groq",
         "selected_model": provider.model,
-        "reason": "Configured clarification route",
-        "expected_capability": "conversational clarification",
+        "reason": "Configured model interprets the conversation and current review state",
+        "expected_capability": "structured understanding and conversational intent",
         "budget_class": "free_quota",
-        "max_output_tokens": 512,
+        "max_output_tokens": MAX_OUTPUT_TOKENS,
         "timeout_seconds": 45,
         "prompt_version": PROMPT_VERSION,
         "policy_version": "chat-routing-v1",
@@ -152,7 +152,7 @@ async def chat(
                 uuid4(),
                 None,
                 messages,
-                routing_for(messages, routing, intake),
+                routing,
                 intake=intake,
             )
     except IntegrityError as error:

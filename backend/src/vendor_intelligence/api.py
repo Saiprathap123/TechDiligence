@@ -3,11 +3,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from vendor_intelligence.chat_api import router as chat_router
-from vendor_intelligence.contracts import IntakeRequest, IntakeSummary
+from vendor_intelligence.chat_store import ConversationNotFound
 from vendor_intelligence.database import PersistenceUnavailable
-from vendor_intelligence.drafts import ResourceNotFound
-from vendor_intelligence.projects_api import router
-from vendor_intelligence.workflow import validate_intake
 
 app = FastAPI(
     title="AI Technical Vendor Intelligence",
@@ -18,7 +15,6 @@ app = FastAPI(
         "Persistent routes require configured PostgreSQL and signed user authentication."
     ),
 )
-app.include_router(router)
 app.include_router(chat_router)
 
 
@@ -30,8 +26,8 @@ app.add_exception_handler(PersistenceUnavailable, persistence_error)
 app.add_exception_handler(SQLAlchemyError, persistence_error)
 
 
-@app.exception_handler(ResourceNotFound)
-async def not_found(request: Request, error: ResourceNotFound) -> JSONResponse:
+@app.exception_handler(ConversationNotFound)
+async def not_found(request: Request, error: ConversationNotFound) -> JSONResponse:
     return JSONResponse(status_code=404, content={"detail": "Resource not found"})
 
 
@@ -39,8 +35,3 @@ async def not_found(request: Request, error: ResourceNotFound) -> JSONResponse:
 def health() -> dict[str, str]:
     """Process liveness only; does not establish dependency readiness."""
     return {"status": "ok", "service": "vendor-intelligence-api"}
-
-
-@app.post("/api/v1/intake/validate", response_model=IntakeSummary)
-def preview_intake(intake: IntakeRequest) -> IntakeSummary:
-    return validate_intake(intake)

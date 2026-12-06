@@ -14,7 +14,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from vendor_intelligence.models import Base
+from vendor_intelligence.database import Base
 
 
 class Conversation(Base):
