@@ -3,6 +3,7 @@
 Never imported by production. Requires a disposable TEST_DATABASE_URL.
 """
 
+import asyncio
 import base64
 import hashlib
 import os
@@ -17,16 +18,19 @@ import jwt
 import uvicorn
 from alembic import command
 from alembic.config import Config
+from chat_fakes import response as model_response
+from chat_fakes import summary
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import create_engine
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from vendor_intelligence import auth
+from vendor_intelligence import auth, chat_api
 from vendor_intelligence.api import app
 from vendor_intelligence.auth import TokenVerifier
 from vendor_intelligence.database import get_engine
+from vendor_intelligence.intake import UnderstandingDecision
 
 ISSUER = "https://synthetic-auth.example/auth/v1"
 ORIGIN = os.environ.get("BROWSER_TEST_ORIGIN", "http://127.0.0.1:3000")
@@ -47,15 +51,19 @@ async def lifespan(_app):
         connection.execute(CreateSchema(schema))
     engine = create_engine(url, connect_args={"options": f"-c search_path={schema}"})
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    original_engine = chat_api.get_engine
     try:
         with engine.begin() as connection:
             config.attributes["connection"] = connection
             command.upgrade(config, "head")
         auth.get_verifier = lambda: TokenVerifier(ISSUER, "authenticated", lambda _: PUBLIC)
         app.dependency_overrides[get_engine] = lambda: engine
+        chat_api.get_engine = lambda: engine
+        app.dependency_overrides[chat_api.get_provider] = lambda: SyntheticChatProvider()
         yield
     finally:
         app.dependency_overrides.clear()
+        chat_api.get_engine = original_engine
         engine.dispose()
         with admin.begin() as connection:
             connection.execute(DropSchema(schema, cascade=True))
@@ -63,6 +71,28 @@ async def lifespan(_app):
 
 
 app.router.lifespan_context = lifespan
+
+
+class SyntheticChatProvider:
+    """Only the test server imports this provider; production has no mock toggle."""
+
+    model = "synthetic-model"
+
+    async def understand(self, messages, state):
+        if "fixture provider failure" in messages[-1].content:
+            raise ValueError("sensitive test diagnostic")
+        await asyncio.sleep(30 if "fixture slow response" in messages[-1].content else 1.5)
+        if messages[-1].content.startswith("fixture summarize"):
+            return summary(messages), {"input_tokens": 12, "output_tokens": 7}
+        if messages[-1].content.startswith("fixture confirm"):
+            return UnderstandingDecision(intent="confirm", brief=None, reply=""), {
+                "input_tokens": 12,
+                "output_tokens": 7,
+            }
+        return model_response("What deployment do you prefer?"), {
+            "input_tokens": 12,
+            "output_tokens": 7,
+        }
 
 
 def user(subject):

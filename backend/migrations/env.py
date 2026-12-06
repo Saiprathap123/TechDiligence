@@ -1,7 +1,7 @@
 from alembic import context
 
+from vendor_intelligence.chat_models import Base
 from vendor_intelligence.database import database_url, get_engine
-from vendor_intelligence.models import Base
 
 config = context.config
 

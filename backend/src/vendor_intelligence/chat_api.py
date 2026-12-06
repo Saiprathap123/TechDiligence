@@ -1,0 +1,328 @@
+import asyncio
+import json
+import logging
+import threading
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import nullcontext
+from typing import Annotated
+from uuid import UUID, uuid4
+
+import anyio
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials
+from groq import APIConnectionError, APIStatusError, APITimeoutError, RateLimitError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
+from starlette.types import Receive, Scope, Send
+
+from vendor_intelligence.auth import bearer, current_user
+from vendor_intelligence.chat_agent import (
+    PROMPT_VERSION,
+    ChatContext,
+    ChatProvider,
+    chat_graph,
+    configured_provider,
+)
+from vendor_intelligence.chat_contracts import ChatMessage, ChatRequest
+from vendor_intelligence.chat_policy import routing_for
+from vendor_intelligence.chat_store import ChatConflict, ChatLimit, ChatStore, Turn
+from vendor_intelligence.chat_tracing import trace_turn
+from vendor_intelligence.database import get_engine
+from vendor_intelligence.intake import IntakeState, read_guest_state, sign_guest_state
+
+router = APIRouter(prefix="/api/v1/chat", tags=["agent chat"])
+slots = threading.BoundedSemaphore(2)
+logger = logging.getLogger(__name__)
+
+
+class ChatStreamingResponse(StreamingResponse):
+    """Release execution resources even if disconnected before iteration starts."""
+
+    def __init__(self, content: AsyncIterator[str], cleanup: Callable[[], Awaitable[None]]) -> None:
+        super().__init__(
+            content,
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "private, no-store",
+                "X-Accel-Buffering": "no",
+            },
+        )
+        self.cleanup = cleanup
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self.cleanup()
+
+
+def optional_owner(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> UUID | None:
+    if request.headers.get("authorization") and credentials is None:
+        raise HTTPException(401, "Invalid access token")
+    return None if credentials is None else current_user(credentials)
+
+
+def get_provider() -> ChatProvider:
+    try:
+        return configured_provider()
+    except ValueError:
+        raise HTTPException(503, "Chat is not configured") from None
+
+
+def encode_event(event: dict[str, object]) -> str:
+    return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+
+def authenticated(owner: UUID | None) -> UUID:
+    if owner is None:
+        raise HTTPException(401, "Sign in to access stored conversations")
+    return owner
+
+
+@router.get("/conversations")
+def history(
+    owner: Annotated[UUID | None, Depends(optional_owner)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+) -> dict[str, object]:
+    user = authenticated(owner)
+    return {
+        "items": ChatStore(get_engine()).history(user, limit, offset),
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+@router.get("/conversations/{conversation_id}")
+def conversation(
+    conversation_id: UUID, owner: Annotated[UUID | None, Depends(optional_owner)]
+) -> dict[str, object]:
+    return ChatStore(get_engine()).conversation(authenticated(owner), conversation_id)
+
+
+@router.post("/stream")
+async def chat(
+    request: ChatRequest,
+    provider: Annotated[ChatProvider, Depends(get_provider)],
+    owner: Annotated[UUID | None, Depends(optional_owner)],
+) -> StreamingResponse:
+    if not slots.acquire(blocking=False):
+        raise HTTPException(429, "Chat capacity is busy; try again shortly")
+    store: ChatStore | None = None
+    routing: dict[str, str | int] = {
+        "task_type": "requirements_clarification",
+        "selected_provider": "groq",
+        "selected_model": provider.model,
+        "reason": "Configured clarification route",
+        "expected_capability": "conversational clarification",
+        "budget_class": "free_quota",
+        "max_output_tokens": 512,
+        "timeout_seconds": 45,
+        "prompt_version": PROMPT_VERSION,
+        "policy_version": "chat-routing-v1",
+    }
+    try:
+        if owner is not None:
+            store = ChatStore(get_engine())
+            turn = await run_in_threadpool(store.prepare, owner, request, routing)
+        else:
+            if request.conversation_id is not None:
+                raise HTTPException(404, "Conversation not found")
+            messages = [*request.history, ChatMessage(role="user", content=request.message)]
+            try:
+                intake = (
+                    read_guest_state(request.state_token, request.history)
+                    if request.state_token
+                    else None
+                )
+            except ValueError:
+                raise HTTPException(
+                    422,
+                    detail={
+                        "code": "invalid_chat_state",
+                        "message": "Temporary conversation state changed; start a new chat",
+                    },
+                ) from None
+            turn = Turn(
+                uuid4(),
+                None,
+                messages,
+                routing_for(messages, routing, intake),
+                intake=intake,
+            )
+    except IntegrityError as error:
+        slots.release()
+        if getattr(error.orig, "sqlstate", None) != "23505":
+            raise
+        raise HTTPException(409, "Request conflicts with an existing or active turn") from None
+    except ChatConflict:
+        slots.release()
+        raise HTTPException(409, "Request conflicts with an existing or active turn") from None
+    except ChatLimit:
+        slots.release()
+        raise HTTPException(
+            429,
+            detail={
+                "code": "conversation_limit",
+                "message": "Conversation message or context limit reached; start a new chat",
+            },
+        ) from None
+    except ValueError:
+        slots.release()
+        raise HTTPException(422, "Conversation history must come from the server") from None
+    except BaseException:
+        slots.release()
+        raise
+
+    usage: dict[str, int] = {}
+    status, error_code = "cancelled", "cancelled"
+    started = time.perf_counter()
+    released = False
+
+    async def cleanup() -> None:
+        nonlocal released
+        if released:
+            return
+        released = True
+        try:
+            if store is not None and owner is not None and status != "completed":
+                with anyio.CancelScope(shield=True):
+                    try:
+                        await run_in_threadpool(
+                            store.finish,
+                            owner,
+                            turn.run_id,
+                            status,
+                            "",
+                            usage,
+                            int((time.perf_counter() - started) * 1000),
+                            error_code,
+                        )
+                    except Exception:
+                        logger.error(
+                            json.dumps(
+                                {"event": "chat_finish_unavailable", "run_id": str(turn.run_id)}
+                            )
+                        )
+        finally:
+            slots.release()
+
+    async def stream() -> AsyncIterator[str]:
+        nonlocal usage, status, error_code
+        reply = ""
+        outcome = turn.intake
+        try:
+            yield encode_event(
+                {
+                    "type": "started",
+                    "run_id": str(turn.run_id),
+                    "conversation_id": str(turn.conversation_id) if turn.conversation_id else None,
+                }
+            )
+            if turn.replay_reply is not None:
+                status = "completed"
+                yield encode_event({"type": "delta", "text": turn.replay_reply})
+                yield encode_event(
+                    {
+                        "type": "completed",
+                        "usage": turn.replay_usage or {},
+                        "intake": outcome.model_dump(mode="json") if outcome else None,
+                        "state_token": None,
+                    }
+                )
+                return
+            async with asyncio.timeout(45):
+                with (
+                    trace_turn(owner, turn.run_id, provider.model)
+                    if turn.routing["selected_provider"] != "internal"
+                    else nullcontext()
+                ):
+                    async for event in chat_graph.astream(
+                        {"messages": turn.messages, "intake": turn.intake},
+                        context=ChatContext(provider),
+                        stream_mode="custom",
+                    ):
+                        if event.get("type") == "intake":
+                            outcome = IntakeState.model_validate(event["state"])
+                            continue
+                        if event.get("type") == "delta":
+                            reply += event["text"]
+                        if event.get("type") == "usage":
+                            usage = event["usage"]
+                        yield encode_event(event)
+                if not reply.strip():
+                    raise ValueError("Empty reply")
+                if store is not None and owner is not None:
+                    await run_in_threadpool(
+                        store.finish,
+                        owner,
+                        turn.run_id,
+                        "completed",
+                        reply,
+                        usage,
+                        int((time.perf_counter() - started) * 1000),
+                        None,
+                        outcome,
+                    )
+                status = "completed"
+            token = (
+                sign_guest_state(
+                    outcome, [*turn.messages, ChatMessage(role="assistant", content=reply)]
+                )
+                if owner is None and outcome is not None
+                else None
+            )
+            yield encode_event(
+                {
+                    "type": "completed",
+                    "usage": usage,
+                    "intake": outcome.model_dump(mode="json") if outcome else None,
+                    "state_token": token,
+                }
+            )
+        except (TimeoutError, APITimeoutError):
+            status, error_code = "failed", "timeout"
+            yield encode_event(
+                {
+                    "type": "error",
+                    "code": "timeout",
+                    "message": "The response timed out. Please try a shorter request.",
+                }
+            )
+        except RateLimitError:
+            status, error_code = "failed", "quota_exceeded"
+            yield encode_event(
+                {
+                    "type": "error",
+                    "code": "quota_exceeded",
+                    "message": "Groq quota or rate limit reached. Please try later.",
+                }
+            )
+        except (APIStatusError, APIConnectionError, ValueError, SQLAlchemyError):
+            status, error_code = "failed", "response_unavailable"
+            yield encode_event(
+                {
+                    "type": "error",
+                    "code": "provider_unavailable",
+                    "message": "The model could not complete this response.",
+                }
+            )
+        except Exception:
+            status, error_code = "failed", "execution_unavailable"
+            logger.error(json.dumps({"event": error_code, "run_id": str(turn.run_id)}))
+            yield encode_event(
+                {
+                    "type": "error",
+                    "code": error_code,
+                    "message": "This response could not be completed.",
+                }
+            )
+        finally:
+            await cleanup()
+
+    return ChatStreamingResponse(stream(), cleanup)

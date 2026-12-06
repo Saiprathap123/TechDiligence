@@ -2,6 +2,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
+from vendor_intelligence.chat_api import router as chat_router
 from vendor_intelligence.contracts import IntakeRequest, IntakeSummary
 from vendor_intelligence.database import PersistenceUnavailable
 from vendor_intelligence.drafts import ResourceNotFound
@@ -12,11 +13,13 @@ app = FastAPI(
     title="AI Technical Vendor Intelligence",
     version="0.1.0",
     description=(
-        "Intake preview and owner-scoped drafts. Research is not enabled. "
+        "Streamed requirements clarification with optional authentication and automatic "
+        "owner-scoped conversation history. Vendor research is not enabled. "
         "Persistent routes require configured PostgreSQL and signed user authentication."
     ),
 )
 app.include_router(router)
+app.include_router(chat_router)
 
 
 async def persistence_error(request: Request, error: Exception) -> JSONResponse:

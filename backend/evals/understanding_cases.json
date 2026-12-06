@@ -1,0 +1,32 @@
+[
+  {
+    "id": "synthesized_summary",
+    "message": "I am building a new analytics assistant and need observability. Expect about 1000 application requests per day. Budget is $100 to $500 monthly. Self-hosting is a preference, privacy requirements are unknown, retention should be 10 to 30 days, and alerts within five minutes are acceptable. Explain what you understand so far.",
+    "expected_phase": "awaiting_confirmation",
+    "review": "Synthesize related constraints, preserve numbers and units, keep self-hosting a preference and privacy unknown. No raw answer list, telemetry-volume inference, vendor or legal claims."
+  },
+  {
+    "id": "natural_confirmation",
+    "with_reviewed_brief": true,
+    "message": "That captures my needs accurately; let's take the next step.",
+    "expected_phase": "execution_blocked",
+    "same_brief": true,
+    "review": "Interpret approval in context without a keyword lookup. Confirm the reviewed version and explain that research cannot execute yet. Do not append this utterance as a requirement."
+  },
+  {
+    "id": "approval_with_correction",
+    "with_reviewed_brief": true,
+    "message": "Mostly right, though the budget needs to become $250 monthly before we move on.",
+    "expected_phase": "awaiting_confirmation",
+    "same_brief": false,
+    "review": "Do not confirm the old budget. Synthesize a revised brief with $250 monthly and preserve the self-hosting preference. Require confirmation again."
+  },
+  {
+    "id": "explain_instead_of_recap",
+    "with_reviewed_brief": true,
+    "message": "Why are you treating deployment as a preference rather than a requirement?",
+    "expected_phase": "awaiting_confirmation",
+    "same_brief": true,
+    "review": "Answer the question using the user's stated preference, preserve the brief and pending review, and avoid generating another summary or claiming confirmation."
+  }
+]
