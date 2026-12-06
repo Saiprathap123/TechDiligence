@@ -3,10 +3,10 @@ import { expect, test } from "@playwright/test";
 const origin = process.env.BROWSER_TEST_ORIGIN ?? "http://127.0.0.1:3000";
 
 test("private routes reject anonymous requests and cross-origin mutations", async ({ request }) => {
-  const response = await request.get("/api/workspace/projects");
+  const response = await request.get("/api/chat/conversations");
   expect(response.status()).toBe(401);
   expect(response.headers()["cache-control"]).toContain("no-store");
-  for (const path of ["/auth/sign-in", "/auth/sign-out", "/api/workspace/projects"]) {
+  for (const path of ["/auth/sign-in", "/auth/sign-out", "/api/chat/stream"]) {
     const denied = await request.post(path, {
       headers: { Origin: "https://untrusted.example" }, data: { name: "Unwanted project" },
     });
@@ -15,17 +15,18 @@ test("private routes reject anonymous requests and cross-origin mutations", asyn
 });
 
 test("bridge rejects unsupported routes, pagination and oversized JSON", async ({ request }) => {
-  expect((await request.get("/api/workspace/arbitrary-proxy")).status()).toBe(404);
-  expect((await request.get("/api/workspace/assessments/not-a-uuid")).status()).toBe(404);
+  expect((await request.get("/api/chat/arbitrary-proxy")).status()).toBe(404);
+  expect((await request.get("/api/chat/conversations/not-a-uuid")).status()).toBe(404);
   for (const query of ["limit=101", "offset=10001", "limit=2&limit=3", "url=https://untrusted.example"]) {
-    expect((await request.get(`/api/workspace/projects?${query}`)).status()).toBe(400);
+    expect((await request.get(`/api/chat/conversations?${query}`)).status()).toBe(400);
   }
   const headers = { Origin: origin };
-  expect((await request.post("/api/workspace/projects", { headers, data: "not-json" })).status()).toBe(415);
-  expect((await request.post("/api/workspace/projects", {
-    headers, data: { name: "x".repeat(512 * 1024) },
+  expect((await request.post("/api/chat/stream", { headers, data: "not-json" })).status()).toBe(415);
+  expect((await request.post("/api/chat/stream", {
+    // Exercise the active bridge's 128 KiB boundary, not the retired 512 KiB limit.
+    headers, data: { name: "x".repeat(129 * 1024) },
   })).status()).toBe(413);
-  const anonymous = await request.get("/api/workspace/projects", { headers: { Authorization: "Bearer fabricated" } });
+  const anonymous = await request.get("/api/chat/conversations", { headers: { Authorization: "Bearer fabricated" } });
   expect(anonymous.status()).toBe(401);
 });
 
@@ -56,4 +57,12 @@ test("chat bridge enforces its route, body, origin and history boundaries", asyn
   } });
   expect(limit.status()).toBe(422);
   expect((await limit.json()).detail).toContain("last message is still in the input");
+});
+
+
+test("retired workspace and scope-preview routes are unavailable", async ({ request }) => {
+  for (const path of ["/api/workspace/projects", "/api/v1/intake/validate"]) {
+    expect((await request.get(path)).status()).toBe(404);
+    expect((await request.post(path, { headers: { Origin: origin }, data: {} })).status()).toBe(404);
+  }
 });
