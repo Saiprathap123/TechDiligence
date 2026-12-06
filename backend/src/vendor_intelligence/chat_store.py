@@ -5,10 +5,8 @@ from uuid import UUID
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
-from vendor_intelligence.chat_contracts import ChatMessage, ChatRequest
+from vendor_intelligence.chat_contracts import MAX_TURNS, ChatMessage, ChatRequest
 from vendor_intelligence.chat_models import ChatActivity, ChatRun, Conversation
-from vendor_intelligence.chat_policy import MAX_TURNS, routing_for
-from vendor_intelligence.drafts import ResourceNotFound
 from vendor_intelligence.intake import IntakeState
 
 
@@ -17,6 +15,10 @@ class ChatConflict(Exception):
 
 
 class ChatLimit(Exception):
+    pass
+
+
+class ConversationNotFound(Exception):
     pass
 
 
@@ -72,7 +74,7 @@ class ChatStore:
                     .with_for_update()
                 )
                 if conversation is None:
-                    raise ResourceNotFound
+                    raise ConversationNotFound
             else:
                 conversation = Conversation(
                     owner_id=owner, title=request.message[:120], messages=[]
@@ -110,7 +112,7 @@ class ChatStore:
                 request_id=request.request_id,
                 conversation_id=conversation.id,
                 user_input=request.message,
-                routing=routing_for(messages, routing, intake),
+                routing=routing,
             )
             session.add(run)
             conversation.messages = [item.model_dump() for item in messages]
@@ -149,7 +151,7 @@ class ChatStore:
                 run.response_state = intake.model_dump(mode="json") if intake else None
                 conversation = session.get(Conversation, run.conversation_id)
                 if conversation is None:
-                    raise ResourceNotFound
+                    raise ConversationNotFound
                 conversation.messages = [
                     *conversation.messages,
                     {"role": "assistant", "content": reply},
@@ -180,7 +182,7 @@ class ChatStore:
                 )
             )
             if row is None:
-                raise ResourceNotFound
+                raise ConversationNotFound
             last_status = session.scalar(
                 select(ChatRun.status)
                 .where(ChatRun.conversation_id == row.id)

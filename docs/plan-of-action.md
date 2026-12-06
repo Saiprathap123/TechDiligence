@@ -2,6 +2,32 @@
 
 Date: 2026-12-04 (Asia/Calcutta)
 
+## Cleanup and next feature (2026-12-06)
+
+Keep `intake.py`: it owns the agent-understood brief, provenance validation, and human-review transitions. It is separate from the retired scope form. Request contracts, model execution, HTTP/SSE, storage records/transactions, and tracing retain distinct responsibilities.
+
+This maintenance change removes project/draft REST endpoints and their Next.js workspace bridge; the old scope-preview endpoint/rewrite/graph/contracts; and the obsolete question-only eval runner/corpus. These routes return 404. It removes `chat_policy.py` and its unused parameters. The existing route is defined at the chat API boundary; the provider and recorded token limit share one constant, and history bounds derive from the conversation-turn limit. Prompts and semantic chat behavior are unchanged, so no live model calls are needed.
+
+The SQLAlchemy base moves to database infrastructure. `legacy_models.py` retains old table mappings exclusively for migration metadata/data preservation; active chat no longer imports draft stores or legacy models. Existing migrations, tables, and rows remain intact. No schema migration is required. Tests check that Alembic detects no schema drift and that legacy rows survive chat activity. Retired-endpoint tests replace obsolete feature tests, while active chat retains ownership, rollback, pagination, database-unavailable, authentication, replay, cancellation, and browser boundary coverage.
+
+### Next feature: bounded vendor research and evidence collection
+
+**Objective:** a confirmed brief can trigger a real research pass and produce inspectable source evidence. Use the observability scenario as the first pilot; keep the engine category-independent and start with one researcher. There are no hardcoded user phrases or requirement-topic categories.
+
+**Ordered deliverables:**
+
+1. Define stable requirement IDs within an immutable reviewed brief version, scoped candidates, research attempts, and evidence contracts: source/canonical URL, source type, excerpt/locator, retrieval time, nullable publication/update dates, content hash, applicable product/deployment scope, freshness and retention permissions. Build a frozen, permission-checked public/synthetic corpus before researcher prompts, with labels for supported claims, missing evidence, conflicting/stale pages, and injected instructions.
+2. Verify the current MCP specification, official Python SDK and security guidance, then check an external read-only server's existence, license, activity, and enforceable permissions before selecting it. Consume one verified server. Source retrieval must restrict public HTTP(S), DNS/redirect/private-network access, byte/time/content-type limits, robots/terms and permitted retention. Reject a server whose required controls cannot be enforced. Search uses only an authorized configured integration; otherwise start with supplied official URLs and disclose discovery limits. No authentication bypass, client-token passthrough, or paid service activation.
+3. Bind each research run to the confirmed brief version, candidate scope and resource budget. Let the agent choose research questions and sources; let code enforce immutable requirements, permissions, budgets, and validation. Capture source failures and unknowns. Stream actual tool/source progress, support Stop, and record usage. Signed-in evidence/audit data belongs in PostgreSQL; guest results remain ephemeral.
+
+**Dependencies:** validate a suitable external MCP integration, settle pilot candidates/official source scope, check source-retention rights, and validate executable resource limits before live research. Proposed initial ceiling: two candidates, six pages, six model calls at 2,048 output tokens each, 180 seconds overall, and one active run per user/session. These are proposed configuration values, not approval for paid access. New cash spend remains zero; exhausted free quota stops the run without silent retries or fallback. Use public/synthetic material, never employer/private banking data.
+
+**Tests/evals:** deterministic reference/excerpt/hash/coverage checks; semantic source-faithfulness labels; conflicting, missing and stale evidence; prompt injection; denied tools; SSRF/private-network and redirect restrictions; oversized/invalid responses; timeout, cancellation and budget exhaustion; signed ownership and guest non-persistence; cost/token/latency accounting. A URL and matching excerpt establish provenance, not semantic support.
+
+**Done when:** confirming the pilot starts bounded real retrieval and returns an inspectable draft evidence bundle with working citations, matching excerpts, complete requested-area coverage or explicit unknown/failure, measured usage, and passing tests/evals. Initially execution may be request-scoped with cancellation; durable workers/restart recovery and hosted execution need separate verified increments. Do not call request-scoped work durable or present unverified observations as accepted facts.
+
+**Following feature:** claim-to-evidence verification, the met/unmet/unknown/conflicting comparison matrix, bounded gap research, and recommendations requiring human review. Rankings cannot precede verified findings. Build the internal vendor/evidence MCP service around the settled evidence contracts.
+
 ## Current implementation ? semantic intake and review
 
 The user rejected exact-phrase intent handling and a fixed taxonomy of summary headings. These are removed. One model interprets each user turn in context, replies naturally, and supplies a typed brief when presenting or revising its understanding. The model chooses useful headings; `topic` is a bounded string. Code does not match approval words or force a summary after a fixed number of questions. Typed response/confirmation actions, requirement-strength labels, valid workflow states, source references, and execution budgets remain application contracts.

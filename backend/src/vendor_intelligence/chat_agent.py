@@ -18,6 +18,7 @@ from vendor_intelligence.intake import (
 )
 
 PROMPT_VERSION = SUMMARY_PROMPT_VERSION
+MAX_OUTPUT_TOKENS = 2048
 SYSTEM_PROMPT = """You are TechDiligence's technical requirements assistant.
 Understand each message in the context of the conversation and current brief.
 Respond naturally: explain concepts when asked, acknowledge uncertainty, and ask
@@ -98,7 +99,7 @@ class GroqProvider:
                 model=self.model,
                 stream=False,
                 temperature=0.1,
-                max_completion_tokens=2048,
+                max_completion_tokens=MAX_OUTPUT_TOKENS,
                 reasoning_format="hidden",
                 reasoning_effort="medium",
                 messages=[

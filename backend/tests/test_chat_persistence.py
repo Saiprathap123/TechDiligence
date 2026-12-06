@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from vendor_intelligence.api import app
 from vendor_intelligence.chat_api import get_provider
+from vendor_intelligence.database import PersistenceUnavailable
 from vendor_intelligence.intake import UnderstandingDecision
 
 pytestmark = pytest.mark.postgres
@@ -47,6 +48,39 @@ def events(response):
     return [
         json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")
     ]
+
+
+def test_active_history_is_paginated_and_limits_are_validated(clients):
+    client, _ = clients
+    for index in range(3):
+        assert (
+            events(
+                client.post(
+                    "/api/v1/chat/stream",
+                    json={
+                        "request_id": str(uuid4()),
+                        "message": f"Conversation {index}",
+                    },
+                )
+            )[-1]["type"]
+            == "completed"
+        )
+    first = client.get("/api/v1/chat/conversations?limit=1&offset=0").json()["items"]
+    second = client.get("/api/v1/chat/conversations?limit=1&offset=1").json()["items"]
+    assert len(first) == len(second) == 1
+    assert first[0]["id"] != second[0]["id"]
+    for query in ("limit=101", "offset=-1"):
+        assert client.get(f"/api/v1/chat/conversations?{query}").status_code == 422
+
+
+def test_current_history_fails_closed_when_database_is_unavailable(clients, monkeypatch):
+    def unavailable():
+        raise PersistenceUnavailable
+
+    monkeypatch.setattr("vendor_intelligence.chat_api.get_engine", unavailable)
+    response = clients[0].get("/api/v1/chat/conversations")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Persistence is unavailable"}
 
 
 def test_review_state_survives_reload_and_replay_returns_its_original_version(clients, database):
