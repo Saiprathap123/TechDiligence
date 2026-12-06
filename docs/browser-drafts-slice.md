@@ -1,5 +1,7 @@
 # Browser sign-in and saved drafts
 
+Historical implementation record: the project/draft and scope-preview APIs below are retired. See [the living plan](plan-of-action.md) for current chat behavior and the cleanup/research sequence.
+
 Scope: GitHub sign-in through Supabase Auth, a project list/create form, and saving/listing/reloading immutable assessment drafts. Anonymous scope validation remains available. Saving never starts research or model calls. No hosted deployment or database migration is part of this slice.
 
 ## Contracts and boundaries

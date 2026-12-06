@@ -8,7 +8,7 @@ The AI Technical Vendor Intelligence product will compare scoped candidates agai
 
 A conversational agent interprets each message in context, explains questions, and synthesizes a reviewable understanding of the user's technical decision. Summary headings are chosen by the model. There is no approval-word lookup or fixed question count. Corrections revise the brief; approval confirms the reviewed version instead of becoming another requirement. Research, evidence verification, and recommendations remain unconnected, and requests to proceed clearly show that execution is blocked.
 
-Sign-in is optional. Guests keep conversation and signed, history-bound review state only in browser/request memory, with no PostgreSQL history or Langfuse export. Guest state expires after one hour or a backend process restart. Signed-in conversations automatically persist requirements, review state, routing, run lifecycle, usage, latency, and activity with owner isolation. Migration 0003 adds nullable state columns. Existing project/draft API endpoints remain available; the main UI has no manual project/save/scope form.
+Sign-in is optional. Guests keep conversation and signed, history-bound review state only in browser/request memory, with no PostgreSQL history or Langfuse export. Guest state expires after one hour or a backend process restart. Signed-in conversations automatically persist requirements, review state, routing, run lifecycle, usage, latency, and activity with owner isolation. Migration 0003 adds nullable state columns. The project/draft APIs, scope-preview endpoint and browser workspace bridge are retired (404). Existing tables and migration history remain intact; legacy mappings exist only for schema preservation. The current UI uses the chat API.
 
 The deterministic route uses Groq `openai/gpt-oss-120b`, strict structured output, medium reasoning, at most 2,048 output tokens per call, a 45-second deadline, bounded context, twenty turns, two concurrent executions per process, and no retries or fallback. SSE shows real processing stages and delivers text after validation. Structured responses are not raw token streams. Langfuse can export signed-in metadata when privately configured; hosted export remains unverified. Keep this development build on loopback. MCP, research, durable workers, multi-process guest-state support, and global abuse controls are subsequent features.
 
@@ -70,7 +70,7 @@ Playwright starts its own frontend on port 3000 and a test-only FastAPI/Auth fix
 
 Intake accepts uncertainty, preserves preferences, and records user-input provenance. Deterministic validation checks that cited user excerpts exist; semantic correctness still requires evals and human review.
 
-From the repo root, `uv run --project backend --env-file .env python backend/evals/run_understanding.py --live` explicitly permits four bounded synthetic model calls. Cases cover natural summaries, approval, corrections, and explanations, without fixed topic headings or phrase matching. Review output against the included rubrics. The older question-only eval runner describes the historical intake behavior and is superseded by this suite. Research evals require a separate permission-checked evidence corpus.
+From the repo root, `uv run --project backend --env-file .env python backend/evals/run_understanding.py --live` explicitly permits four bounded synthetic model calls. Cases cover natural summaries, approval, corrections, and explanations, without fixed topic headings or phrase matching. Review output against the included rubrics. The obsolete question-only eval runner and corpus have been removed. Research evals require a separate permission-checked evidence corpus.
 
 ## Containers
 
@@ -95,7 +95,7 @@ The initial GitHub Actions workflow checks backend tests/lint/types, frontend li
 - [Cloudflare assessment](docs/cloudflare-assessment.md)
 - [Build progress and verification](docs/build-progress.md)
 - [Manual Supabase/GitHub setup](docs/manual-setup.md)
-- [Owner-scoped persistence slice](docs/persistence-slice.md)
-- [Browser sign-in and drafts](docs/browser-drafts-slice.md)
+- [Historical owner-scoped persistence slice](docs/persistence-slice.md)
+- [Historical browser sign-in and drafts](docs/browser-drafts-slice.md)
 
 LangGraph orchestrates bounded reasoning steps. We start with one researcher rather than describing every graph node as an agent. Deterministic model routing and official-SDK MCP connections remain required capabilities, independent of agent count. No employer code, prompts, documents, data, or proprietary details belong in this public project.

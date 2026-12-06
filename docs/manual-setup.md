@@ -30,7 +30,7 @@ Preserve an existing `.env`; copy `.env.example` only if it is absent. Compose n
 
 For native Next.js, copy `apps/web/.env.example` to `apps/web/.env.local` only if absent, then set `SUPABASE_URL` to your Project URL and `SUPABASE_PUBLISHABLE_KEY` to its **publishable** key (`sb_publishable_...`) from Supabase's API Keys settings. Set `APP_ORIGIN=http://127.0.0.1:3000`. Restart Next.js after configuration changes. For Compose, place those three settings in the root `.env` instead. Do not use a service-role key, secret key, OAuth client secret, or legacy shared JWT secret. All these Next.js settings stay server-side; no `NEXT_PUBLIC` key is required.
 
-The backend `AUTH_ISSUER` must be the same project's URL plus `/auth/v1`. Its `DATABASE_URL` must refer to an initialized development database (local PostgreSQL is sufficient). Provider configuration alone does not initialize a database. If browser settings are absent, scope validation still works and the UI explains that sign-in is not configured.
+The backend `AUTH_ISSUER` must be the same project's URL plus `/auth/v1`. Its `DATABASE_URL` must refer to an initialized development database (local PostgreSQL is sufficient). Provider configuration alone does not initialize a database. If browser settings are absent, guest chat is available when Groq is configured, and sign-in is unavailable.
 
 From `backend/`, after configuring only the services you intend to use:
 
@@ -41,6 +41,6 @@ uv run --env-file ../.env uvicorn vendor_intelligence.api:app --host 127.0.0.1 -
 
 The migration command writes to the `DATABASE_URL` you selected. Run it only when you are ready to initialize that development database. No downgrade or destructive reset is needed for normal setup.
 
-With no login token, `POST /api/v1/projects` should return 401. That is an expected access check. In the UI, choose **Sign in with GitHub**, complete login, create/select a project, fill the scope form, and choose **Save new draft**. Reload the page, select the project, and open the saved draft. Verify sign-out hides private data. Never paste a token into chat to troubleshoot it.
+With no login token, `GET /api/v1/chat/conversations` returns 401. In the UI, sign in with GitHub and send a message. History and activity are saved automatically. Reload and open the conversation from Recent conversations; verify sign-out hides it. No project creation, scope form or manual save is required. Old project/draft and scope-preview endpoints return 404. Never paste tokens into chat to troubleshoot sign-in.
 
 Failed writes are not automatically retried: reload projects/drafts before deciding to save again. Drafts are immutable snapshots and open read-only; changing the form does not change an existing saved draft. Actual GitHub OAuth needs this private manual setup; CI uses synthetic Auth and disposable PostgreSQL instead.
