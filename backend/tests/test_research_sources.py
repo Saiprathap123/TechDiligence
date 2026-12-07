@@ -3,6 +3,19 @@ import pytest
 from vendor_intelligence.research_sources import public_target, visible_text
 
 
+def test_official_source_identity_excludes_unrelated_or_spoofed_publishers():
+    from vendor_intelligence.research_sources import source_matches_candidate
+
+    assert source_matches_candidate("https://opentelemetry.io/docs/", "OpenTelemetry")
+    assert not source_matches_candidate("https://telemetry.dev/otlp", "OpenTelemetry")
+    assert not source_matches_candidate(
+        "https://opentelemetry.io.attacker.example/", "OpenTelemetry"
+    )
+    assert source_matches_candidate("https://docs.datadoghq.com/llm_observability/", "Datadog")
+    assert not source_matches_candidate("https://token@docs.datadoghq.com/", "Datadog")
+    assert not source_matches_candidate("https://docs.datadoghq.com/?token=private", "Datadog")
+
+
 @pytest.mark.parametrize(
     "url",
     [

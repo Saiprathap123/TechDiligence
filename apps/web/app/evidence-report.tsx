@@ -4,6 +4,9 @@ export default function EvidenceComparison({ report, accepted }: { report: Evide
   const preferred = report.candidates.find(item => item.id === report.recommendation.preferred_vendor_id);
   return <section className="evidence-report" aria-labelledby="report-title">
     <h2 id="report-title">Evidence comparison</h2>
+    {report.research_status === "incomplete" && <p role="status" className="error">
+      Research incomplete. Source collection or verification could not establish a finished comparison. Read the run issues below.
+    </p>}
     <p className="release-note">{accepted ? "Accepted by you." : "Draft for your review. No recommendation has been accepted."}
       {" "}Documentation findings are not production test results.</p>
     <h3>{preferred ? `Provisional choice: ${preferred.name}` : "No supported choice yet"}</h3>
@@ -41,7 +44,7 @@ export default function EvidenceComparison({ report, accepted }: { report: Evide
         </tr>)}</tbody>
       </table>
     </div>
-    <details><summary>Research limits and unresolved scope</summary>
+    <details open={report.research_status === "incomplete"}><summary>Run issues, research limits and unresolved scope</summary>
       <ul>{report.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
     </details>
     {!accepted && <p>Review the sources and unknowns, then send your acceptance or corrections in chat.</p>}

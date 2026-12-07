@@ -121,6 +121,19 @@ test("signed-in evidence report reloads with its bound human acceptance", async 
   await expect(page.getByText("Accepted by you.", { exact: false })).toBeVisible();
 });
 
+test("failed verification is visibly incomplete with a safe quota explanation", async ({ page }) => {
+  await page.goto("/");
+  await send(page, "fixture summarize fixture verification quota");
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Understanding your request", { timeout: 15000 });
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
+  await send(page, "fixture confirm requirements");
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Research incomplete");
+  await expect(page.locator(".evidence-report")).toContainText("Research incomplete");
+  await expect(page.locator(".evidence-report details[open]").last()).toContainText("quota");
+  await expect(page.locator(".evidence-report")).not.toContainText("private fixture diagnostic");
+  await expect(page.locator("article.assistant").last()).toContainText("partial research");
+});
+
 test("rejected submissions keep the message available for correction", async ({ page }) => {
   await page.goto("/");
   await page.route("**/api/chat/stream", route => route.fulfill({

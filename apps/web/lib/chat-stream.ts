@@ -2,6 +2,7 @@ export type Message = { role: "user" | "assistant"; content: string };
 export type Intake = { brief_id: string; report_id?: string | null;
   phase: "awaiting_confirmation" | "execution_blocked" | "research_ready" | "report_review" | "completed" };
 export type EvidenceReport = {
+  research_status?: "complete" | "incomplete";
   id: string; brief_id: string; review_status: "pending" | "accepted";
   candidates: { id: string; name: string }[];
   requirements: { id: string; text: string; kind: string; source_text?: string | null }[];

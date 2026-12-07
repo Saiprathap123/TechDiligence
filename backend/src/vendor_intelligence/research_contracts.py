@@ -26,7 +26,13 @@ class Candidate(StrictModel):
 
 class Criterion(StrictModel):
     requirement_id: str = Field(max_length=40)
-    text: str = Field(min_length=1, max_length=350)
+    text: str = Field(
+        min_length=1,
+        max_length=350,
+        description="Exact candidate capability criterion copied from the approved text. "
+        "Exclude workflow instructions to compare named alternatives. "
+        "Preserve every capability condition, number and negation.",
+    )
 
 
 class ResearchPlan(StrictModel):
@@ -46,6 +52,7 @@ class Evidence(StrictModel):
     retrieved_at: datetime
     source_published_at: datetime | None
     content_hash: str = Field(pattern="^[a-f0-9]{64}$")
+    excerpt_start: int | None = Field(default=None, ge=0)
 
 
 class ProposedFinding(StrictModel):
@@ -76,8 +83,16 @@ class ResearchDraft(StrictModel):
 
 class Verification(StrictModel):
     requirement_id: str = Field(max_length=40)
-    supported: bool
+    claim_supported: bool = Field(description="Does the source support the proposed claim itself?")
+    verdict_supported: bool = Field(
+        description="Does the evidence justify the verdict for the FULL buyer requirement, "
+        "including every conjunction, scope condition and unit?"
+    )
     reason: str = Field(min_length=1, max_length=350)
+
+    @property
+    def supported(self) -> bool:
+        return self.claim_supported and self.verdict_supported
 
 
 class Verifications(StrictModel):
@@ -112,6 +127,7 @@ class Report(StrictModel):
     recommendation: Recommendation
     limitations: list[str]
     review_status: Literal["pending", "accepted"] = "pending"
+    research_status: Literal["complete", "incomplete"] = "complete"
 
 
 def check_finding(finding: Finding, evidence: list[Evidence]) -> Finding:
