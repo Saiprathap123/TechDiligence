@@ -13,7 +13,8 @@ weaviate = ["weaviate.io"]
 [execution]
 max_candidates = 5
 pages_per_candidate = 2
-max_model_calls = 13
+page_text_characters = 6000
+max_model_calls = 14
 max_output_tokens = 2048
 max_input_characters = 45000
 timeout_seconds = 240

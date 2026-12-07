@@ -3,13 +3,13 @@ from uuid import uuid4
 
 import pytest
 import test_persistence
+from chat_fakes import SyntheticResearchModel, SyntheticSources, summary
 from chat_fakes import response as model_response
-from chat_fakes import summary
 from sqlalchemy import event, func, inspect, select, text
 from sqlalchemy.orm import Session
 
 from vendor_intelligence.api import app
-from vendor_intelligence.chat_api import get_provider
+from vendor_intelligence.chat_api import get_provider, get_sources
 from vendor_intelligence.database import PersistenceUnavailable
 from vendor_intelligence.intake import UnderstandingDecision
 
@@ -30,7 +30,7 @@ def chat_clients(database, monkeypatch):
 def provider(database, monkeypatch):
     monkeypatch.setattr("vendor_intelligence.chat_api.get_engine", lambda: database)
 
-    class Provider:
+    class Provider(SyntheticResearchModel):
         model = "synthetic-model"
 
         async def understand(self, messages, state):
@@ -40,8 +40,10 @@ def provider(database, monkeypatch):
             }
 
     app.dependency_overrides[get_provider] = lambda: Provider()
+    app.dependency_overrides[get_sources] = lambda: SyntheticSources()
     yield
     app.dependency_overrides.pop(get_provider, None)
+    app.dependency_overrides.pop(get_sources, None)
 
 
 def events(response):
@@ -86,7 +88,7 @@ def test_current_history_fails_closed_when_database_is_unavailable(clients, monk
 def test_review_state_survives_reload_and_replay_returns_its_original_version(clients, database):
     from vendor_intelligence.chat_models import ChatRun, Conversation
 
-    class Provider:
+    class Provider(SyntheticResearchModel):
         model = "synthetic-model"
 
         async def understand(self, messages, state):
@@ -116,16 +118,44 @@ def test_review_state_survives_reload_and_replay_returns_its_original_version(cl
             },
         )
     )
-    assert second[-1]["intake"]["phase"] == "execution_blocked"
+    assert second[-1]["intake"]["phase"] == "report_review"
+    report = second[-1]["report"]
+    assert report["brief_id"] == original["brief_id"]
+    assert len(report["findings"]) == 2
+    assert report["review_status"] == "pending"
+    assert any(item.get("message", "").startswith("Verifier:") for item in second)
     assert second[-1]["intake"]["brief_id"] == original["brief_id"]
     replay = events(client.post("/api/v1/chat/stream", json=first_request))
     assert replay[-1]["intake"] == original
+    assert replay[-1]["report"] is None
+    loaded = client.get(f"/api/v1/chat/conversations/{conversation}").json()
+    assert loaded["report"] == report
+    accepted = events(
+        client.post(
+            "/api/v1/chat/stream",
+            json={
+                "request_id": str(uuid4()),
+                "conversation_id": conversation,
+                "message": "I accept this reviewed comparison",
+            },
+        )
+    )
+    assert accepted[-1]["intake"]["phase"] == "completed"
+    assert accepted[-1]["intake"]["report_id"] == report["id"]
     assert (
         client.get(f"/api/v1/chat/conversations/{conversation}", headers=other).status_code == 404
     )
     with Session(database) as session:
-        assert session.scalar(select(Conversation)).intake["phase"] == "execution_blocked"
-        assert session.scalar(select(func.count()).select_from(ChatRun)) == 2
+        assert session.scalar(select(Conversation)).intake["phase"] == "completed"
+        runs = session.scalars(select(ChatRun)).all()
+        research_run = next(item for item in runs if item.report)
+        assert len(research_run.steps) == 14
+        assert all(
+            item["selected_provider"] == "groq"
+            for item in research_run.steps
+            if item["status"] == "started"
+        )
+        assert len(runs) == 3
 
 
 def test_signed_in_chat_is_automatic_owned_and_idempotent(clients, database):
@@ -204,7 +234,7 @@ def test_followup_uses_server_history_and_route_is_committed_before_call(clients
 
     seen = []
 
-    class Provider:
+    class Provider(SyntheticResearchModel):
         model = "synthetic-model"
 
         async def understand(self, messages, state):
@@ -255,7 +285,7 @@ def test_cancellation_closes_provider_and_records_cancelled_run(database):
 
     closed = []
 
-    class Provider:
+    class Provider(SyntheticResearchModel):
         model = "synthetic-model"
 
         async def understand(self, messages, state):
@@ -265,7 +295,9 @@ def test_cancellation_closes_provider_and_records_cancelled_run(database):
                 closed.append(True)
 
     async def exercise():
-        response = await chat(ChatRequest(request_id=uuid4(), message="Help"), Provider(), OWNER)
+        response = await chat(
+            ChatRequest(request_id=uuid4(), message="Help"), Provider(), OWNER, SyntheticSources()
+        )
         iterator = response.body_iterator
         assert '"type": "started"' in await anext(iterator)
         assert '"type": "stage"' in await anext(iterator)

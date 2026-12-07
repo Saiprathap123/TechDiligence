@@ -15,6 +15,7 @@ class Requirement(StrictModel):
     id: str
     text: str
     kind: Literal["constraint", "preference", "context", "unknown"]
+    source_text: str | None = None
 
 
 class Candidate(StrictModel):
@@ -23,8 +24,14 @@ class Candidate(StrictModel):
     query: str = Field(min_length=1, max_length=300)
 
 
+class Criterion(StrictModel):
+    requirement_id: str = Field(max_length=40)
+    text: str = Field(min_length=1, max_length=350)
+
+
 class ResearchPlan(StrictModel):
     candidates: list[Candidate] = Field(min_length=2, max_length=5)
+    criteria: list[Criterion] = Field(min_length=1, max_length=10)
 
 
 SourceType = Literal["official_documentation", "independent", "community"]
@@ -53,8 +60,7 @@ class ResearchFindings(StrictModel):
 
 
 class Quotation(StrictModel):
-    source_id: str = Field(max_length=40)
-    excerpt: str = Field(min_length=1, max_length=500)
+    passage_id: str = Field(min_length=1, max_length=50)
 
 
 class DraftFinding(StrictModel):
@@ -89,6 +95,11 @@ class Recommendation(StrictModel):
     preferred_vendor_id: str | None
     rationale: str = Field(min_length=1, max_length=1000)
     finding_refs: list[str] = Field(max_length=12, description="vendor_id/requirement_id")
+
+
+class SynthesisCheck(StrictModel):
+    faithful: bool
+    reason: str = Field(min_length=1, max_length=350)
 
 
 class Report(StrictModel):

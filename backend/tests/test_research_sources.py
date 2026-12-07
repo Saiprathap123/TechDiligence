@@ -39,3 +39,41 @@ def test_text_extraction_excludes_scripts_styles_and_hidden_elements():
     )
     assert "Public documentation" in text
     assert "steal secrets" not in text and "hidden" not in text
+
+
+def test_robots_disallow_stops_before_fetching_source(monkeypatch):
+    from vendor_intelligence.research_sources import fetch_page
+
+    calls = []
+    monkeypatch.setattr(
+        "vendor_intelligence.research_sources.public_target",
+        lambda url: ("example.com", "93.184.216.34", "/docs"),
+    )
+
+    def request(url, *args):
+        calls.append(url)
+        return 200, "text/plain", b"User-agent: *\nDisallow: /"
+
+    monkeypatch.setattr("vendor_intelligence.research_sources._request", request)
+    with pytest.raises(ValueError, match="Robots"):
+        fetch_page("https://example.com/docs", "Example")
+    assert calls == ["https://example.com/robots.txt"]
+
+
+def test_redirect_is_not_followed(monkeypatch):
+    from vendor_intelligence.research_sources import fetch_page
+
+    calls = []
+    monkeypatch.setattr(
+        "vendor_intelligence.research_sources.public_target",
+        lambda url: ("example.com", "93.184.216.34", "/docs"),
+    )
+
+    def request(url, *args):
+        calls.append(url)
+        return (404, "text/plain", b"") if url.endswith("robots.txt") else (302, "", b"")
+
+    monkeypatch.setattr("vendor_intelligence.research_sources._request", request)
+    with pytest.raises(ValueError, match="redirects"):
+        fetch_page("https://example.com/docs", "Example")
+    assert len(calls) == 2

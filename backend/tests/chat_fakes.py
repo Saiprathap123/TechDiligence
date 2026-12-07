@@ -3,6 +3,77 @@
 from vendor_intelligence.intake import Brief, BriefItem, UnderstandingDecision
 
 
+class SyntheticResearchModel:
+    model = "synthetic-model"
+
+    async def generate(self, task, data, schema):
+        from vendor_intelligence.research_contracts import (
+            Candidate,
+            Criterion,
+            DraftFinding,
+            Quotation,
+            Recommendation,
+            ResearchDraft,
+            ResearchPlan,
+            SynthesisCheck,
+            Verification,
+            Verifications,
+        )
+
+        if task == "plan":
+            value = ResearchPlan(
+                criteria=[
+                    Criterion(requirement_id=item["id"], text=item["text"])
+                    for item in data["requirements"]
+                ],
+                candidates=[
+                    Candidate(id=key, name=key, query=key + " docs") for key in ("v1", "v2")
+                ],
+            )
+        elif task == "research":
+            value = ResearchDraft(
+                findings=[
+                    DraftFinding(
+                        requirement_id=item["id"],
+                        claim="Self-hosting is supported.",
+                        verdict="met",
+                        quotes=[Quotation(passage_id="p1:0")],
+                    )
+                    for item in data["requirements"]
+                ]
+            )
+        elif task == "verify":
+            value = Verifications(
+                checks=[
+                    Verification(
+                        requirement_id=item["id"],
+                        supported=data["vendor_id"] == "v1",
+                        reason="Supported." if data["vendor_id"] == "v1" else "Unsupported claim.",
+                    )
+                    for item in data["requirements"]
+                ]
+            )
+        elif task == "verify_recommendation":
+            value = SynthesisCheck(faithful=True, reason="Only supplied verified facts are used.")
+        else:
+            value = Recommendation(
+                preferred_vendor_id="v1",
+                rationale="Supported fit.",
+                finding_refs=["v1/" + data["requirements"][0]["id"]],
+            )
+        return value, {"input_tokens": 10, "output_tokens": 10}
+
+
+class SyntheticSources:
+    async def search(self, query):
+        return ["https://example.com/docs"]
+
+    async def fetch(self, url, name):
+        from vendor_intelligence.research_sources import Page
+
+        return Page(url, "Self-hosting is supported.", "a" * 64, "official_documentation")
+
+
 def response(text="What is your budget?"):
     return UnderstandingDecision(intent="respond", brief=None, reply=text)
 

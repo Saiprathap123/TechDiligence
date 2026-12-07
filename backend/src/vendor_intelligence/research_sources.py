@@ -7,6 +7,7 @@ import ipaddress
 import re
 import socket
 import ssl
+import time
 import tomllib
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -53,8 +54,12 @@ class TextExtractor(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self.hidden: list[bool] = []
+        self.primary_parts: list[str] = []
+        self.primary_depth = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in ("main", "article"):
+            self.primary_depth += 1
         hidden = tag in ("script", "style", "noscript", "svg") or any(
             key == "hidden" or (key == "aria-hidden" and value == "true") for key, value in attrs
         )
@@ -62,28 +67,42 @@ class TextExtractor(HTMLParser):
             self.hidden.append(hidden or any(self.hidden))
 
     def handle_endtag(self, tag: str) -> None:
+        if tag in ("main", "article"):
+            self.primary_depth = max(0, self.primary_depth - 1)
         if self.hidden and tag not in ("br", "hr", "img", "input", "link", "meta"):
             self.hidden.pop()
 
     def handle_data(self, data: str) -> None:
         if not any(self.hidden):
             self.parts.append(data)
+            if self.primary_depth:
+                self.primary_parts.append(data)
 
 
 def visible_text(html: str) -> str:
     parser = TextExtractor()
     parser.feed(html)
-    return " ".join(" ".join(parser.parts).split())
+    return " ".join(" ".join(parser.primary_parts or parser.parts).split())
 
 
 def _request(url: str, limit: int = MAX_BYTES) -> tuple[int, str, bytes]:
+    deadline = time.monotonic() + POLICY["execution"]["page_timeout_seconds"]
     host, address, path = public_target(url)
+
     # Connect to the validated IP, retaining hostname verification/SNI and Host.
     # There is no second DNS lookup, proxy, redirect, cookie, or authorization header.
-    connection = http.client.HTTPSConnection(host, timeout=8)
-    raw = socket.create_connection((address, 443), timeout=8)
+    def remaining() -> float:
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError("Source retrieval deadline reached")
+        return seconds
+
+    connection = http.client.HTTPSConnection(host, timeout=remaining())
+    raw = socket.create_connection((address, 443), timeout=remaining())
     try:
+        raw.settimeout(remaining())
         connection.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+        connection.sock.settimeout(remaining())
         connection.request(
             "GET",
             path,
@@ -94,13 +113,23 @@ def _request(url: str, limit: int = MAX_BYTES) -> tuple[int, str, bytes]:
                 "Accept": "text/html,text/plain,text/markdown",
             },
         )
+        connection.sock.settimeout(remaining())
         response = connection.getresponse()
         if response.getheader("Content-Encoding", "identity") != "identity":
             raise ValueError("Compressed responses are not supported")
-        body = response.read(limit + 1)
-        if len(body) > limit:
-            raise ValueError("Page exceeds retrieval limit")
-        return response.status, response.getheader("Content-Type", ""), body
+        body = bytearray()
+        while True:
+            if connection.sock is not None:
+                connection.sock.settimeout(remaining())
+            else:
+                remaining()
+            chunk = response.read1(min(16384, limit + 1 - len(body)))
+            body.extend(chunk)
+            if len(body) > limit:
+                raise ValueError("Page exceeds retrieval limit")
+            if not chunk:
+                break
+        return response.status, response.getheader("Content-Type", ""), bytes(body)
     finally:
         connection.close()
         raw.close()
@@ -122,7 +151,11 @@ def fetch_page(url: str, candidate: str) -> Page:
     if status == 200:
         rules = RobotFileParser()
         rules.parse(robots.decode("utf-8", "replace").splitlines())
-        if not rules.can_fetch(USER_AGENT, url) or rules.crawl_delay(USER_AGENT):
+        if (
+            not rules.can_fetch(USER_AGENT, url)
+            or rules.crawl_delay(USER_AGENT)
+            or rules.request_rate(USER_AGENT)
+        ):
             raise ValueError("Robots policy blocks this fetch")
     elif status != 404:
         raise ValueError("Robots policy could not be checked")
@@ -132,7 +165,7 @@ def fetch_page(url: str, candidate: str) -> Page:
     text = raw.decode("utf-8", "replace")
     if content_type.startswith("text/html"):
         text = visible_text(text)
-    text = text[:16000]
+    text = text[: POLICY["execution"]["page_text_characters"]]
     if not text.strip():
         raise ValueError("No readable source text")
     official = POLICY["official_domains"].get(candidate.casefold(), [])
