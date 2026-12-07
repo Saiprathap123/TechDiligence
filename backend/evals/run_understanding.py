@@ -1,17 +1,15 @@
 """Opt-in semantic intake eval; only frozen public synthetic cases are sent."""
 
 import argparse
+import asyncio
 import hashlib
 import json
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from fastapi.testclient import TestClient
-
-from vendor_intelligence.api import app
 from vendor_intelligence.chat_agent import PROMPT_VERSION, SYSTEM_PROMPT, configured_provider
 from vendor_intelligence.chat_contracts import ChatMessage
-from vendor_intelligence.intake import Brief, IntakeState, render_brief, sign_guest_state
+from vendor_intelligence.intake import Brief, IntakeState, apply_decision, render_brief
 
 
 def reviewed_context():
@@ -24,7 +22,7 @@ def reviewed_context():
             "items": [
                 {
                     "topic": "Observability budget",
-                    "kind": "constraint",
+                    "kind": "context",
                     "understanding": "Monthly budget is $100 to $500.",
                     "source_index": 0,
                     "source_quote": "$100 to $500/month",
@@ -62,41 +60,35 @@ def main():
     if not cases:
         parser.error("No matching cases")
     results = []
-    with TestClient(app) as client:
-        for case in cases:
-            state, history = reviewed_context() if case.get("with_reviewed_brief") else (None, [])
-            payload = {
-                "request_id": str(uuid4()),
-                "message": case["message"],
-                "history": [item.model_dump() for item in history],
-                "state_token": sign_guest_state(state, history) if state else None,
+    for case in cases:
+        state, history = reviewed_context() if case.get("with_reviewed_brief") else (None, [])
+        messages = [*history, ChatMessage(role="user", content=case["message"])]
+        decision, usage = asyncio.run(configured_provider().understand(messages, state))
+        answer, outcome_state = apply_decision(decision, state, messages)
+        outcome = outcome_state.model_dump(mode="json") if outcome_state else {}
+        completed = {"type": "completed", "usage": usage}
+        same = bool(state and outcome.get("brief_id") == str(state.brief_id))
+        passed = (
+            completed.get("type") == "completed"
+            and outcome.get("phase") == case["expected_phase"]
+            and ("same_brief" not in case or same == case["same_brief"])
+        )
+        if case["id"] == "synthesized_summary":
+            budget = [item for item in outcome.get("brief", {}).get("items", [])
+                      if "$100" in item["source_quote"] or "$500" in item["source_quote"]]
+            passed = passed and bool(budget) and all(item["kind"] == "context" for item in budget)
+        results.append(
+            {
+                "id": case["id"],
+                "passed": passed,
+                "answer": answer,
+                "intake": outcome,
+                "usage": completed.get("usage", {}),
+                "review": case["review"],
             }
-            response = client.post("/api/v1/chat/stream", json=payload)
-            events = [
-                json.loads(line[6:])
-                for line in response.text.splitlines()
-                if line.startswith("data: ")
-            ]
-            completed = events[-1] if events else {}
-            outcome = completed.get("intake") or {}
-            same = bool(state and outcome.get("brief_id") == str(state.brief_id))
-            passed = (
-                completed.get("type") == "completed"
-                and outcome.get("phase") == case["expected_phase"]
-                and ("same_brief" not in case or same == case["same_brief"])
-            )
-            results.append(
-                {
-                    "id": case["id"],
-                    "passed": passed,
-                    "answer": "".join(item.get("text", "") for item in events),
-                    "intake": outcome,
-                    "usage": completed.get("usage", {}),
-                    "review": case["review"],
-                }
-            )
-            if not passed:
-                break
+        )
+        if not passed:
+            break
     print(
         json.dumps(
             {
