@@ -27,6 +27,25 @@ EXA_ENDPOINT = "https://mcp.exa.ai/mcp?tools=web_search_exa"
 MAX_BYTES = 512_000
 
 
+def source_matches_candidate(url: str, candidate: str) -> bool:
+    """Attribution is explicit; a search hit or similar hostname proves nothing."""
+    try:
+        parsed = urlsplit(url)
+        return bool(
+            parsed.scheme == "https"
+            and parsed.hostname in POLICY["official_domains"].get(candidate.casefold(), [])
+            and not parsed.username
+            and not parsed.password
+            and not parsed.query
+            and not parsed.fragment
+            and parsed.port in (None, 443)
+            and len(url) <= 2048
+            and not any(ord(char) < 33 for char in url)
+        )
+    except ValueError:
+        return False
+
+
 def public_target(url: str) -> tuple[str, str, str]:
     parsed = urlsplit(url)
     if (
@@ -178,9 +197,15 @@ def fetch_page(url: str, candidate: str) -> Page:
 
 
 class ResearchSources:
-    async def search(self, query: str) -> list[str]:
+    async def search(self, query: str, candidate: str | None = None) -> list[str]:
         if not query.strip() or len(query) > 300:
             raise ValueError("Invalid public search query")
+        if candidate is not None:
+            domains = POLICY["official_domains"].get(candidate.casefold(), [])
+            if not domains:
+                return []
+            restriction = "(" + " OR ".join(f"site:{host}" for host in domains) + ")"
+            query = f"{query[: 299 - len(restriction)]} {restriction}"
         # Fixed endpoint; no client/user credentials are ever forwarded. No sampling,
         # elicitation, roots, arbitrary tools, or model-followed tool descriptions.
         async with (
@@ -201,7 +226,7 @@ class ResearchSources:
                     "web_search_exa",
                     {
                         "query": query,
-                        "numResults": 3,
+                        "numResults": 5,
                         "objective": "Find official product documentation, pricing, deployment and "
                         "security pages. Return their source URLs. Exclude community opinions.",
                     },
@@ -212,7 +237,11 @@ class ResearchSources:
                 if len(text) > 60000:
                     raise ValueError("Search response exceeds limit")
                 urls = re.findall(r"(?m)^URL: (https://[^\s]+)", text)
-                return list(dict.fromkeys(urls))[:3]
+                return [
+                    url
+                    for url in dict.fromkeys(urls)
+                    if candidate is None or source_matches_candidate(url, candidate)
+                ][:5]
 
     async def fetch(self, url: str, candidate: str) -> Page:
         return await asyncio.to_thread(fetch_page, url, candidate)

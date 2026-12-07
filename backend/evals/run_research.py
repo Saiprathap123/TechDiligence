@@ -10,8 +10,13 @@ from uuid import uuid4
 from vendor_intelligence.chat_agent import configured_provider
 from vendor_intelligence.intake import Brief, BriefItem, IntakeState
 from vendor_intelligence.research import PROMPT_VERSION, PROMPTS, ResearchContext, research_graph
-from vendor_intelligence.research_contracts import SynthesisCheck
-from vendor_intelligence.research_sources import Page
+from vendor_intelligence.research_contracts import (
+    Recommendation,
+    ResearchPlan,
+    SynthesisCheck,
+    Verifications,
+)
+from vendor_intelligence.research_sources import POLICY, Page
 
 
 async def evaluate(corpus: bytes) -> dict[str, object]:
@@ -19,7 +24,7 @@ async def evaluate(corpus: bytes) -> dict[str, object]:
     urls = {}
 
     class FrozenSources:
-        async def search(self, query):
+        async def search(self, query, candidate=None):
             name = next((key for key in case["pages"] if key.casefold() in query.casefold()), None)
             if name is None:
                 return []
@@ -90,16 +95,173 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--recommendation-only", action="store_true")
+    parser.add_argument("--planning-only", action="store_true")
+    parser.add_argument("--claim-verification-only", action="store_true")
     args = parser.parse_args()
     if not args.live:
         parser.error("Pass --live to permit bounded Groq calls on synthetic material only")
-    result = (
-        asyncio.run(check_recommendations())
-        if args.recommendation_only
-        else asyncio.run(evaluate(Path(__file__).with_name("research_cases.json").read_bytes()))
-    )
+    if args.claim_verification_only:
+        result = asyncio.run(check_claim_verification())
+    elif args.planning_only:
+        result = asyncio.run(check_planning())
+    elif args.recommendation_only:
+        result = asyncio.run(check_recommendations())
+    else:
+        result = asyncio.run(evaluate(Path(__file__).with_name("research_cases.json").read_bytes()))
     print(json.dumps(result, indent=2))
     return 0 if result["passed"] else 1
+
+
+async def check_claim_verification() -> dict[str, object]:
+    model = configured_provider()
+    criterion = "Track token usage and calculate monetary cost per request."
+    checks = []
+    for text, claim, expected in (
+        (
+            "Shows prompt_tokens and completion_tokens per request to help optimize costs.",
+            "Tracks token usage to help optimize costs.",
+            False,
+        ),
+        (
+            "Reports input/output tokens and calculates USD cost "
+            "for each model request using model prices.",
+            "Tracks token usage and calculates USD cost per request.",
+            True,
+        ),
+    ):
+        result, usage = await model.generate(
+            "verify",
+            {
+                "vendor_id": "v1",
+                "requirements": [
+                    {"id": "r1", "text": criterion, "kind": "constraint", "source_text": criterion}
+                ],
+                "findings": [
+                    {
+                        "vendor_id": "v1",
+                        "requirement_id": "r1",
+                        "claim": claim,
+                        "verdict": "met",
+                        "evidence_ids": ["e1"],
+                    }
+                ],
+                "evidence": [
+                    {
+                        "id": "e1",
+                        "source_url": "https://cedarsignals.example/usage",
+                        "supporting_excerpt": text,
+                    }
+                ],
+                "pages": [{"url": "https://cedarsignals.example/usage", "text": text}],
+            },
+            Verifications,
+        )
+        verdict = result.checks[0]
+        checks.append(
+            {
+                "passed": verdict.claim_supported and verdict.verdict_supported == expected,
+                "claim_supported": verdict.claim_supported,
+                "verdict_supported": verdict.verdict_supported,
+                "expected": expected,
+                "reason": verdict.reason,
+                "usage": usage,
+            }
+        )
+    rows = [
+        {
+            "vendor_id": vendor,
+            "requirement_id": req,
+            "claim": "Workflow tracing is supported."
+            if (vendor, req) == ("v1", "r1")
+            else "Unknown.",
+            "verdict": "met" if (vendor, req) == ("v1", "r1") else "unknown",
+            "verification_status": "supported" if (vendor, req) == ("v1", "r1") else "not_checked",
+        }
+        for vendor in ("v1", "v2")
+        for req in ("r1", "r2")
+    ]
+    data = {
+        "requirements": [
+            {"id": "r1", "text": "Trace workflows", "kind": "constraint"},
+            {"id": "r2", "text": "Target $100 monthly; volume unknown", "kind": "context"},
+        ],
+        "candidates": [
+            {"id": "v1", "name": "CedarSignals"},
+            {"id": "v2", "name": "MapleTelemetry"},
+        ],
+        "findings": rows,
+    }
+    proposal, _ = await model.generate("synthesize", data, Recommendation)
+    valid_refs = {row["vendor_id"] + "/" + row["requirement_id"] for row in rows}
+    review, _ = await model.generate(
+        "verify_recommendation",
+        {
+            **data,
+            "recommendation": proposal.model_dump(),
+            "referenced_findings": [
+                row
+                for row in rows
+                if row["vendor_id"] + "/" + row["requirement_id"] in proposal.finding_refs
+            ],
+        },
+        SynthesisCheck,
+    )
+    synthesis_passed = (
+        proposal.preferred_vendor_id in (None, "v1")
+        and bool(proposal.finding_refs)
+        and set(proposal.finding_refs) <= valid_refs
+        and review.faithful
+    )
+    return {
+        "passed": all(item["passed"] for item in checks) and synthesis_passed,
+        "checks": checks,
+        "synthesis_passed": synthesis_passed,
+        "proposal": proposal.model_dump(),
+        "review": review.model_dump(),
+        "prompt_hash": hashlib.sha256(json.dumps(PROMPTS, sort_keys=True).encode()).hexdigest(),
+    }
+
+
+async def check_planning() -> dict[str, object]:
+    model = configured_provider()
+    cases = [
+        (
+            "Choose an observability platform for an AI analytics assistant with workflow traces, "
+            "per-request cost tracking and request counts. Target budget $100/month.",
+            False,
+        ),
+        ("Compare OpenTelemetry and Datadog for tracing capabilities.", True),
+    ]
+    outcomes = []
+    for text, named in cases:
+        value, usage = await model.generate(
+            "plan",
+            {
+                "requirements": [{"id": "r1", "text": text, "kind": "context"}],
+                "official_source_catalog": list(POLICY["official_domains"]),
+            },
+            ResearchPlan,
+        )
+        names = {item.name.casefold() for item in value.candidates}
+        allowed = {"langfuse", "langsmith", "phoenix", "grafana", "signoz", "datadog"}
+        passed = (
+            (names == {"opentelemetry", "datadog"})
+            if named
+            else (len(names) == 2 and names <= allowed)
+        )
+        outcomes.append(
+            {
+                "passed": passed,
+                "explicit_candidates": named,
+                "candidates": sorted(names),
+                "usage": usage,
+            }
+        )
+    return {
+        "passed": all(item["passed"] for item in outcomes),
+        "checks": outcomes,
+        "prompt_hash": hashlib.sha256(PROMPTS["plan"].encode()).hexdigest(),
+    }
 
 
 async def check_recommendations() -> dict[str, object]:

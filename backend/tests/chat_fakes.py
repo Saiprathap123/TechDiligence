@@ -47,7 +47,8 @@ class SyntheticResearchModel:
                 checks=[
                     Verification(
                         requirement_id=item["id"],
-                        supported=data["vendor_id"] == "v1",
+                        claim_supported=data["vendor_id"] == "v1",
+                        verdict_supported=data["vendor_id"] == "v1",
                         reason="Supported." if data["vendor_id"] == "v1" else "Unsupported claim.",
                     )
                     for item in data["requirements"]
@@ -65,7 +66,7 @@ class SyntheticResearchModel:
 
 
 class SyntheticSources:
-    async def search(self, query):
+    async def search(self, query, candidate=None):
         return ["https://example.com/docs"]
 
     async def fetch(self, url, name):

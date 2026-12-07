@@ -79,6 +79,20 @@ class SyntheticChatProvider(SyntheticResearchModel):
 
     model = "synthetic-model"
 
+    async def generate(self, task, data, schema):
+        if task == "verify" and any(
+            "fixture verification quota" in item["text"] for item in data["requirements"]
+        ):
+            import httpx
+            from groq import RateLimitError
+
+            raise RateLimitError(
+                "private fixture diagnostic",
+                body=None,
+                response=httpx.Response(429, request=httpx.Request("POST", "https://api.groq.com")),
+            )
+        return await super().generate(task, data, schema)
+
     async def understand(self, messages, state):
         if "fixture provider failure" in messages[-1].content:
             raise ValueError("sensitive test diagnostic")

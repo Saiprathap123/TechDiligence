@@ -3,12 +3,15 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import threading
 import time
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, TypedDict, TypeVar
 
-from groq import AsyncGroq
+from groq import APIStatusError, AsyncGroq
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
@@ -30,6 +33,7 @@ PROMPT_VERSION = SUMMARY_PROMPT_VERSION
 MAX_OUTPUT_TOKENS = 2048
 _quota_lock = threading.Lock()
 _next_model_call = 0.0
+_model_inflight = False
 T = TypeVar("T", bound=BaseModel)
 
 
@@ -39,7 +43,7 @@ class IncompleteStructuredResponse(ValueError):
 
 async def wait_for_model_slot() -> None:
     """Pace before dispatch; quota errors still stop the run without retries."""
-    global _next_model_call
+    global _next_model_call, _model_inflight
     interval = float(os.environ.get("GROQ_MIN_CALL_INTERVAL_SECONDS", "15"))
     if not 0 <= interval <= 30:
         raise ValueError("Invalid model admission interval")
@@ -48,8 +52,9 @@ async def wait_for_model_slot() -> None:
         with _quota_lock:
             now = time.monotonic()
             delay = _next_model_call - now
-            if interval == 0 or delay <= 0:
+            if not _model_inflight and delay <= 0:
                 _next_model_call = now + interval
+                _model_inflight = True
                 return
         if not announced:
             try:
@@ -59,7 +64,49 @@ async def wait_for_model_slot() -> None:
             except RuntimeError:
                 pass
             announced = True
-        await asyncio.sleep(delay)
+        await asyncio.sleep(max(0.1, min(delay, 30)))
+
+
+def observe_quota_headers(headers: Mapping[str, str]) -> None:
+    """Use only documented capacity headers, never provider bodies or credentials."""
+    global _next_model_call
+    try:
+        limit = float(headers.get("x-ratelimit-limit-tokens", "0"))
+        remaining = float(headers.get("x-ratelimit-remaining-tokens", "0"))
+        match = re.fullmatch(
+            r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?",
+            headers.get("x-ratelimit-reset-tokens", ""),
+        )
+        reset = (
+            sum(
+                float(part or 0) * multiplier
+                for part, multiplier in zip(match.groups(), (3600, 60, 1), strict=True)
+            )
+            if match
+            else 0.0
+        )
+        retry_after = float(headers.get("retry-after", "0"))
+    except (ValueError, TypeError):
+        return
+    delay = reset if 0 <= remaining < min(limit, 7000) else 0.0
+    delay = max(delay, retry_after)
+    if 0 < delay <= 120:
+        with _quota_lock:
+            _next_model_call = max(_next_model_call, time.monotonic() + delay + 0.1)
+
+
+@asynccontextmanager
+async def model_admission() -> AsyncIterator[None]:
+    global _model_inflight
+    await wait_for_model_slot()
+    try:
+        yield
+    except APIStatusError as error:
+        observe_quota_headers(error.response.headers)
+        raise
+    finally:
+        with _quota_lock:
+            _model_inflight = False
 
 
 SYSTEM_PROMPT = """You are TechDiligence's technical requirements assistant.
@@ -138,9 +185,11 @@ class GroqProvider:
         from vendor_intelligence.research import PROMPTS
         from vendor_intelligence.research_sources import POLICY
 
-        await wait_for_model_slot()
-        async with AsyncGroq(api_key=self.key, max_retries=0, timeout=35) as client:
-            result = await client.chat.completions.create(
+        async with (
+            model_admission(),
+            AsyncGroq(api_key=self.key, max_retries=0, timeout=35) as client,
+        ):
+            response = await client.chat.completions.with_raw_response.create(
                 model=self.model,
                 stream=False,
                 temperature=0.1,
@@ -160,6 +209,8 @@ class GroqProvider:
                     },
                 },
             )
+            observe_quota_headers(response.headers)
+            result = await response.parse()
         if not result.choices or result.choices[0].finish_reason != "stop":
             raise IncompleteStructuredResponse("Incomplete research response")
         value = schema.model_validate_json(result.choices[0].message.content or "")
@@ -178,7 +229,6 @@ class GroqProvider:
         messages: list[ChatMessage],
         state: IntakeState | None,
     ) -> tuple[UnderstandingDecision, dict[str, int]]:
-        await wait_for_model_slot()
         data = {
             "current_brief": state.model_dump(mode="json") if state else None,
             "messages": [
@@ -188,8 +238,11 @@ class GroqProvider:
         }
         # Strict structured outputs are non-streaming. Only validated answers are
         # sent to the UI; stage events reflect the actual provider/validation work.
-        async with AsyncGroq(api_key=self.key, max_retries=0, timeout=30) as client:
-            result = await client.chat.completions.create(
+        async with (
+            model_admission(),
+            AsyncGroq(api_key=self.key, max_retries=0, timeout=30) as client,
+        ):
+            response = await client.chat.completions.with_raw_response.create(
                 model=self.model,
                 stream=False,
                 temperature=0.1,
@@ -209,6 +262,8 @@ class GroqProvider:
                     },
                 },
             )
+            observe_quota_headers(response.headers)
+            result = await response.parse()
         if not result.choices or result.choices[0].finish_reason != "stop":
             raise ValueError("Incomplete structured understanding")
         decision = DecisionEnvelope.model_validate_json(
@@ -266,6 +321,7 @@ async def execute_research(
     overview = json.dumps(
         {
             "recommendation": report.recommendation.model_dump(),
+            "research_status": report.research_status,
             "candidates": [{"id": item.id, "name": item.name} for item in report.candidates],
             "verdicts": [
                 {
@@ -289,9 +345,16 @@ async def execute_research(
     writer(
         {
             "type": "delta",
-            "text": "The evidence comparison is ready for your review. "
-            "Inspect the findings, excerpts and unknowns below. The recommendation is provisional; "
-            "confirm acceptance or send corrections.",
+            "text": (
+                "Research is incomplete. Some sources or verification steps could not finish. "
+                "Inspect the run issues and unknowns below. "
+                "Treat this as partial research, not a completed assessment."
+                if report.research_status == "incomplete"
+                else "The evidence comparison is ready for your review. "
+                "Inspect the findings, excerpts and unknowns below. "
+                "The recommendation is provisional; "
+                "confirm acceptance or send corrections."
+            ),
         }
     )
     return {"intake": outcome}
