@@ -1,0 +1,161 @@
+"""Evidence and comparison contracts; model output never bypasses these checks."""
+
+from datetime import UTC, datetime, timedelta
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Requirement(StrictModel):
+    id: str
+    text: str
+    kind: Literal["constraint", "preference", "context", "unknown"]
+
+
+class Candidate(StrictModel):
+    id: str = Field(min_length=1, max_length=40)
+    name: str = Field(min_length=1, max_length=80)
+    query: str = Field(min_length=1, max_length=300)
+
+
+class ResearchPlan(StrictModel):
+    candidates: list[Candidate] = Field(min_length=2, max_length=5)
+
+
+SourceType = Literal["official_documentation", "independent", "community"]
+
+
+class Evidence(StrictModel):
+    id: str
+    vendor_id: str
+    source_url: str = Field(max_length=2048)
+    source_type: SourceType
+    supporting_excerpt: str = Field(min_length=1, max_length=500)
+    retrieved_at: datetime
+    source_published_at: datetime | None
+    content_hash: str = Field(pattern="^[a-f0-9]{64}$")
+
+
+class ProposedFinding(StrictModel):
+    requirement_id: str = Field(max_length=40)
+    claim: str = Field(min_length=1, max_length=350)
+    verdict: Literal["met", "unmet", "unknown", "conflicting"]
+    evidence_ids: list[str] = Field(max_length=4)
+
+
+class ResearchFindings(StrictModel):
+    findings: list[ProposedFinding] = Field(max_length=10)
+
+
+class Quotation(StrictModel):
+    source_id: str = Field(max_length=40)
+    excerpt: str = Field(min_length=1, max_length=500)
+
+
+class DraftFinding(StrictModel):
+    requirement_id: str = Field(max_length=40)
+    claim: str = Field(min_length=1, max_length=350)
+    verdict: Literal["met", "unmet", "unknown", "conflicting"]
+    quotes: list[Quotation] = Field(max_length=2)
+
+
+class ResearchDraft(StrictModel):
+    findings: list[DraftFinding] = Field(max_length=10)
+
+
+class Verification(StrictModel):
+    requirement_id: str = Field(max_length=40)
+    supported: bool
+    reason: str = Field(min_length=1, max_length=350)
+
+
+class Verifications(StrictModel):
+    checks: list[Verification] = Field(max_length=10)
+
+
+class Finding(ProposedFinding):
+    vendor_id: str
+    verification_status: Literal["supported", "rejected", "not_checked"]
+    verifier_reason: str
+    confidence: Literal["limited", "moderate"]
+
+
+class Recommendation(StrictModel):
+    preferred_vendor_id: str | None
+    rationale: str = Field(min_length=1, max_length=1000)
+    finding_refs: list[str] = Field(max_length=12, description="vendor_id/requirement_id")
+
+
+class Report(StrictModel):
+    id: UUID
+    brief_id: UUID
+    requirements: list[Requirement]
+    candidates: list[Candidate]
+    evidence: list[Evidence]
+    findings: list[Finding]
+    recommendation: Recommendation
+    limitations: list[str]
+    review_status: Literal["pending", "accepted"] = "pending"
+
+
+def check_finding(finding: Finding, evidence: list[Evidence]) -> Finding:
+    by_id = {item.id: item for item in evidence if item.vendor_id == finding.vendor_id}
+    sources = [by_id[key] for key in finding.evidence_ids if key in by_id]
+    reason = ""
+    if len(sources) != len(finding.evidence_ids) or not sources:
+        reason = "No valid supporting evidence for this candidate."
+    elif finding.verification_status != "supported":
+        reason = finding.verifier_reason
+    elif any(item.retrieved_at < datetime.now(UTC) - timedelta(days=1) for item in sources):
+        reason = "Evidence must be retrieved again before current findings can be accepted."
+    elif finding.verdict == "conflicting" and len({item.source_url for item in sources}) < 2:
+        reason = "Conflicting requires two distinct sources."
+    elif any(item.source_type != "official_documentation" for item in sources):
+        reason = "This initial release requires recognized official sources for factual verdicts."
+    if reason:
+        return finding.model_copy(
+            update={
+                "claim": "Insufficient verified evidence.",
+                "verdict": "unknown",
+                "verification_status": "rejected",
+                "verifier_reason": reason,
+                "confidence": "limited",
+            }
+        )
+    return finding.model_copy(
+        update={
+            "confidence": "moderate" if finding.verdict in ("met", "unmet") else "limited",
+        }
+    )
+
+
+def complete_matrix(
+    requirements: list[Requirement], vendors: list[str], findings: list[Finding]
+) -> list[Finding]:
+    expected = {(vendor, item.id) for vendor in vendors for item in requirements}
+    rows: dict[tuple[str, str], Finding] = {}
+    for finding in findings:
+        key = (finding.vendor_id, finding.requirement_id)
+        if key not in expected or key in rows:
+            raise ValueError("Invalid or repeated requirement/candidate reference")
+        rows[key] = finding
+    return [
+        rows.get((vendor, item.id))
+        or Finding(
+            vendor_id=vendor,
+            requirement_id=item.id,
+            claim="No verified finding was obtained.",
+            verdict="unknown",
+            evidence_ids=[],
+            verification_status="not_checked",
+            verifier_reason="Research did not resolve this requirement.",
+            confidence="limited",
+        )
+        for vendor in vendors
+        for item in requirements
+    ]
