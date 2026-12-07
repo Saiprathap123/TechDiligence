@@ -61,6 +61,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
     let nextIntake: Intake | null = null;
     let nextToken: string | null = null;
     let nextReport: EvidenceReport | null = null;
+    let researchIncomplete = false;
     setMessages(items => [...items, { role: "user", content: text }]);
     setInput(""); setPartial(""); setError(""); setBusy(true);
     onRunning(true);
@@ -86,6 +87,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
         if (event.type === "completed") {
           completed = true; nextIntake = event.intake ?? null; nextToken = event.state_token ?? null;
           nextReport = event.report ?? null;
+          researchIncomplete = event.report?.research_status === "incomplete";
         }
       });
       if (!completed) throw new Error("Response did not complete");
@@ -93,7 +95,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
       setMessages(items => [...items, { role: "assistant", content: answer }]);
       setIntake(nextIntake); stateToken.current = nextToken;
       if (nextReport) setReport(nextReport);
-      setPartial(""); setStage("Response complete");
+      setPartial(""); setStage(researchIncomplete ? "Research incomplete" : "Response complete");
     } catch (error) {
       setInput(text);
       if (!accepted) setMessages(items => items.slice(0, -1));
