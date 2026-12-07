@@ -3,6 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+MAX_TURNS = 20
+
 MessageText = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=6000)
 ]
@@ -19,7 +21,7 @@ class ChatRequest(BaseModel):
     request_id: UUID
     conversation_id: UUID | None = None
     message: MessageText
-    history: list[ChatMessage] = Field(default_factory=list, max_length=38)
+    history: list[ChatMessage] = Field(default_factory=list, max_length=2 * (MAX_TURNS - 1))
     state_token: str | None = Field(default=None, max_length=32768)
 
     @model_validator(mode="after")

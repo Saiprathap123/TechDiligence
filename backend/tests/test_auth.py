@@ -104,5 +104,7 @@ def test_missing_issuer_configuration_fails_closed(monkeypatch):
 def test_a_client_user_id_header_cannot_authorize_persistent_routes():
     from vendor_intelligence.api import app
 
-    response = TestClient(app).get("/api/v1/projects", headers={"X-User-ID": str(SUBJECT)})
+    response = TestClient(app).get(
+        "/api/v1/chat/conversations", headers={"X-User-ID": str(SUBJECT)},
+    )
     assert response.status_code == 401

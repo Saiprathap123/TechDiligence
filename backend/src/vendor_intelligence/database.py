@@ -4,6 +4,11 @@ from functools import cache
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
+from sqlalchemy.orm import DeclarativeBase
+
+
+class Base(DeclarativeBase):
+    pass
 
 
 class PersistenceUnavailable(Exception):
@@ -23,7 +28,11 @@ def database_url() -> URL:
 @cache
 def get_engine() -> Engine:
     return create_engine(
-        database_url(), pool_pre_ping=True, pool_size=5, max_overflow=0, pool_timeout=5,
+        database_url(),
+        pool_pre_ping=True,
+        pool_size=5,
+        max_overflow=0,
+        pool_timeout=5,
         hide_parameters=True,
         connect_args={
             "connect_timeout": 5,

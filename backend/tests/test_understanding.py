@@ -89,10 +89,10 @@ def test_confirmation_updates_the_reviewed_version_without_modifying_requirement
     state = IntakeState(brief_id=uuid4(), phase="awaiting_confirmation", brief=brief())
     decision = UnderstandingDecision(intent="confirm", brief=None, reply="")
     text, result = apply_decision(decision, state, context())
-    assert result.phase == "execution_blocked"
+    assert result.phase == "research_ready"
     assert result.brief_id == state.brief_id
     assert result.brief == state.brief
-    assert "cannot start" in text
+    assert "Starting bounded" in text
     with pytest.raises(ValueError):
         apply_decision(decision, None, context())
 

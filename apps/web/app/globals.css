@@ -41,6 +41,20 @@ textarea { width: 100%; padding: .75rem; border: 1px solid #7e909f; border-radiu
 .composer-actions .help { flex: 1 1 12rem; }
 .error { color: #9d2525; border-left: 3px solid #9d2525; padding-left: .75rem; overflow-wrap: anywhere; }
 footer { padding-top: 2rem; color: var(--muted); font-size: .875rem; }
+.evidence-report { margin: 1.5rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.evidence-report h3 { font-size: 1.1rem; }
+.matrix-scroll { max-width: 100%; overflow-x: auto; margin: 1rem 0; }
+.matrix-scroll table { border-collapse: collapse; min-width: 34rem; width: 100%; font-size: .875rem; }
+.matrix-scroll th, .matrix-scroll td { border: 1px solid var(--line); padding: .75rem; text-align: left; vertical-align: top; min-width: 12rem; }
+.matrix-scroll caption { text-align: left; margin-bottom: .5rem; }
+.requirement-kind { display: block; font-weight: 400; }
+.verdict { text-transform: capitalize; }
+.verdict.met { color: #006b57; }
+.verdict.unmet, .verdict.conflicting { color: #9d2525; }
+.source-excerpt { border-top: 1px solid var(--line); padding-top: .5rem; }
+.source-excerpt blockquote { margin: .5rem 0; padding-left: .75rem; border-left: 2px solid var(--line); }
+.agent-progress { font-size: .875rem; overflow-wrap: anywhere; }
+summary { cursor: pointer; padding: .5rem 0; }
 @media (max-width: 760px) {
   main { padding: 0 1rem 1.5rem; }
   header { align-items: flex-start; flex-wrap: wrap; }

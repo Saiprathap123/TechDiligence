@@ -1,5 +1,7 @@
 # Owner-scoped draft persistence
 
+Historical implementation record: the project/draft and scope-preview APIs below are retired. See [the living plan](plan-of-action.md) for current chat behavior and the cleanup/research sequence.
+
 Status: implemented locally after PR #1 merged; preparing review. No deployment, hosted database migration, paid usage, or model calls.
 
 ## Contract and boundaries

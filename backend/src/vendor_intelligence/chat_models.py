@@ -14,7 +14,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from vendor_intelligence.models import Base
+from vendor_intelligence.database import Base
 
 
 class Conversation(Base):
@@ -51,6 +51,8 @@ class ChatRun(Base):
     routing: Mapped[dict[str, str | int]] = mapped_column(JSONB)
     reply: Mapped[str | None] = mapped_column(Text)
     response_state: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    report: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    steps: Mapped[list[dict[str, object]]] = mapped_column(JSONB, default=list)
     usage: Mapped[dict[str, int]] = mapped_column(JSONB, default=dict)
     error_code: Mapped[str | None] = mapped_column(Text)
     latency_ms: Mapped[int | None]

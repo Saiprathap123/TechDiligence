@@ -1,14 +1,13 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
-from vendor_intelligence.chat_contracts import ChatMessage, ChatRequest
+from vendor_intelligence.chat_contracts import MAX_TURNS, ChatMessage, ChatRequest
 from vendor_intelligence.chat_models import ChatActivity, ChatRun, Conversation
-from vendor_intelligence.chat_policy import MAX_TURNS, routing_for
-from vendor_intelligence.drafts import ResourceNotFound
 from vendor_intelligence.intake import IntakeState
 
 
@@ -17,6 +16,10 @@ class ChatConflict(Exception):
 
 
 class ChatLimit(Exception):
+    pass
+
+
+class ConversationNotFound(Exception):
     pass
 
 
@@ -29,6 +32,7 @@ class Turn:
     replay_reply: str | None = None
     replay_usage: dict[str, int] | None = None
     intake: IntakeState | None = None
+    replay_report: dict[str, object] | None = None
 
 
 class ChatStore:
@@ -62,6 +66,7 @@ class ChatStore:
                     intake=IntakeState.model_validate(existing.response_state)
                     if existing.response_state
                     else None,
+                    replay_report=existing.report,
                 )
             if request.conversation_id:
                 conversation = session.scalar(
@@ -72,7 +77,7 @@ class ChatStore:
                     .with_for_update()
                 )
                 if conversation is None:
-                    raise ResourceNotFound
+                    raise ConversationNotFound
             else:
                 conversation = Conversation(
                     owner_id=owner, title=request.message[:120], messages=[]
@@ -85,7 +90,7 @@ class ChatStore:
                 )
             )
             if active:
-                if active.created_at > datetime.now(UTC) - timedelta(seconds=60):
+                if active.created_at > datetime.now(UTC) - timedelta(seconds=300):
                     raise ChatConflict
                 active.status = "failed"
                 active.error_code = "interrupted"
@@ -110,7 +115,7 @@ class ChatStore:
                 request_id=request.request_id,
                 conversation_id=conversation.id,
                 user_input=request.message,
-                routing=routing_for(messages, routing, intake),
+                routing=routing,
             )
             session.add(run)
             conversation.messages = [item.model_dump() for item in messages]
@@ -129,6 +134,7 @@ class ChatStore:
         latency_ms: int,
         error_code: str | None,
         intake: IntakeState | None = None,
+        report: dict[str, object] | None = None,
     ) -> None:
         with Session(self.engine) as session, session.begin():
             run = session.scalar(
@@ -147,16 +153,41 @@ class ChatStore:
             if status == "completed":
                 run.reply = reply
                 run.response_state = intake.model_dump(mode="json") if intake else None
+                run.report = report
                 conversation = session.get(Conversation, run.conversation_id)
                 if conversation is None:
-                    raise ResourceNotFound
+                    raise ConversationNotFound
                 conversation.messages = [
                     *conversation.messages,
                     {"role": "assistant", "content": reply},
                 ]
                 if intake is not None:
+                    if intake.phase == "completed" and intake.report_id is not None:
+                        previous = IntakeState.model_validate(conversation.intake)
+                        if (
+                            previous.phase not in ("report_review", "completed")
+                            or previous.report_id != intake.report_id
+                            or previous.brief_id != intake.brief_id
+                        ):
+                            raise ValueError("Report acceptance must bind to the reviewed version")
                     conversation.intake = intake.model_dump(mode="json")
             session.add(ChatActivity(actor_id=owner, run_id=run.id, event_type=f"run.{status}"))
+
+    def record_step(self, owner: UUID, run_id: UUID, entry: dict[str, Any]) -> None:
+        with Session(self.engine) as session, session.begin():
+            run = session.scalar(
+                select(ChatRun)
+                .where(
+                    ChatRun.id == run_id,
+                    ChatRun.owner_id == owner,
+                )
+                .with_for_update()
+            )
+            if run is None or run.status != "running":
+                raise ConversationNotFound
+            if len(run.steps) >= 26:
+                raise ChatLimit
+            run.steps = [*run.steps, entry]
 
     def history(self, owner: UUID, limit: int, offset: int) -> list[dict[str, object]]:
         with Session(self.engine) as session:
@@ -180,17 +211,36 @@ class ChatStore:
                 )
             )
             if row is None:
-                raise ResourceNotFound
+                raise ConversationNotFound
             last_status = session.scalar(
                 select(ChatRun.status)
                 .where(ChatRun.conversation_id == row.id)
                 .order_by(ChatRun.created_at.desc(), ChatRun.id.desc())
                 .limit(1)
             )
+            report = None
+            if row.intake and row.intake.get("report_id"):
+                candidates = session.scalars(
+                    select(ChatRun).where(
+                        ChatRun.conversation_id == row.id,
+                        ChatRun.owner_id == owner,
+                        ChatRun.status == "completed",
+                        ChatRun.report.is_not(None),
+                    )
+                )
+                report = next(
+                    (
+                        item.report
+                        for item in candidates
+                        if item.report and item.report.get("id") == row.intake["report_id"]
+                    ),
+                    None,
+                )
             return {
                 "id": str(row.id),
                 "title": row.title,
                 "messages": row.messages,
                 "last_run_status": last_status,
                 "intake": row.intake,
+                "report": report,
             }

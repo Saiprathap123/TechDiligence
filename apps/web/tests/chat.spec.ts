@@ -91,9 +91,34 @@ test("model-generated understanding is confirmed without appending approval as a
   await send(page, "fixture confirm the reviewed understanding");
   await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
   await expect(page.getByRole("status", { name: "Assessment state" })).toContainText("Requirements confirmed");
-  await expect(page.getByRole("region", { name: "Conversation messages" })).toContainText("cannot start an assessment yet");
+  await expect(page.getByRole("region", { name: "Conversation messages" })).toContainText("comparison is ready");
+  await expect(page.getByRole("heading", { name: "Evidence comparison", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Requirement comparison" })).toContainText("unknown");
+  await page.getByText("Verification and evidence", { exact: true }).first().click();
+  await expect(page.getByRole("blockquote").first()).toContainText("Self-hosting is supported.");
+  await page.getByText("Agent activity", { exact: false }).click();
+  await expect(page.getByText("Lead agent: planning candidate research", { exact: true })).toBeVisible();
   const replies = page.locator("article.assistant");
   await expect(replies.last()).not.toContainText("fixture confirm");
+  await page.setViewportSize({ width: 320, height: 900 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: "test-results/evidence-report-320.png", fullPage: true });
+});
+
+test("signed-in evidence report reloads with its bound human acceptance", async ({ page }) => {
+  await signIn(page);
+  const title = `fixture summarize report ${crypto.randomUUID()}`;
+  await send(page, title);
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
+  await send(page, "fixture confirm requirements");
+  await expect(page.getByRole("heading", { name: "Evidence comparison", exact: true })).toBeVisible();
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
+  await send(page, "fixture confirm report acceptance");
+  await expect(page.getByRole("status", { name: "Assessment state" })).toContainText("Comparison accepted");
+  await page.reload();
+  await page.getByRole("complementary", { name: "Conversations" }).getByRole("button", { name: title, exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Evidence comparison", exact: true })).toBeVisible();
+  await expect(page.getByText("Accepted by you.", { exact: false })).toBeVisible();
 });
 
 test("rejected submissions keep the message available for correction", async ({ page }) => {

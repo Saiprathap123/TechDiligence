@@ -18,8 +18,8 @@ import jwt
 import uvicorn
 from alembic import command
 from alembic.config import Config
+from chat_fakes import SyntheticResearchModel, SyntheticSources, summary
 from chat_fakes import response as model_response
-from chat_fakes import summary
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -60,6 +60,7 @@ async def lifespan(_app):
         app.dependency_overrides[get_engine] = lambda: engine
         chat_api.get_engine = lambda: engine
         app.dependency_overrides[chat_api.get_provider] = lambda: SyntheticChatProvider()
+        app.dependency_overrides[chat_api.get_sources] = lambda: SyntheticSources()
         yield
     finally:
         app.dependency_overrides.clear()
@@ -73,7 +74,7 @@ async def lifespan(_app):
 app.router.lifespan_context = lifespan
 
 
-class SyntheticChatProvider:
+class SyntheticChatProvider(SyntheticResearchModel):
     """Only the test server imports this provider; production has no mock toggle."""
 
     model = "synthetic-model"

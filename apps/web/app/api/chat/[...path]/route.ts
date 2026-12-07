@@ -63,7 +63,7 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
     target.search = query.toString();
     const upstream = await fetch(target, {
       method: request.method, headers: upstreamHeaders, body, cache: "no-store", redirect: "error",
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(55000)]),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(250000)]),
     });
     if (!upstream.ok) {
       const status = [401, 404, 409, 422, 429].includes(upstream.status) ? upstream.status : 503;

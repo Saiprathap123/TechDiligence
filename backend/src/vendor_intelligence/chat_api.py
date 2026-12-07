@@ -5,7 +5,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import nullcontext
-from typing import Annotated
+from typing import Annotated, Any, cast
 from uuid import UUID, uuid4
 
 import anyio
@@ -19,6 +19,7 @@ from starlette.types import Receive, Scope, Send
 
 from vendor_intelligence.auth import bearer, current_user
 from vendor_intelligence.chat_agent import (
+    MAX_OUTPUT_TOKENS,
     PROMPT_VERSION,
     ChatContext,
     ChatProvider,
@@ -26,11 +27,12 @@ from vendor_intelligence.chat_agent import (
     configured_provider,
 )
 from vendor_intelligence.chat_contracts import ChatMessage, ChatRequest
-from vendor_intelligence.chat_policy import routing_for
 from vendor_intelligence.chat_store import ChatConflict, ChatLimit, ChatStore, Turn
 from vendor_intelligence.chat_tracing import trace_turn
 from vendor_intelligence.database import get_engine
 from vendor_intelligence.intake import IntakeState, read_guest_state, sign_guest_state
+from vendor_intelligence.research import ResearchContext, ResearchModel
+from vendor_intelligence.research_sources import POLICY, ResearchSources
 
 router = APIRouter(prefix="/api/v1/chat", tags=["agent chat"])
 slots = threading.BoundedSemaphore(2)
@@ -74,6 +76,10 @@ def get_provider() -> ChatProvider:
         raise HTTPException(503, "Chat is not configured") from None
 
 
+def get_sources() -> ResearchSources:
+    return ResearchSources()
+
+
 def encode_event(event: dict[str, object]) -> str:
     return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
@@ -110,19 +116,20 @@ async def chat(
     request: ChatRequest,
     provider: Annotated[ChatProvider, Depends(get_provider)],
     owner: Annotated[UUID | None, Depends(optional_owner)],
+    sources: Annotated[ResearchSources, Depends(get_sources)],
 ) -> StreamingResponse:
     if not slots.acquire(blocking=False):
         raise HTTPException(429, "Chat capacity is busy; try again shortly")
     store: ChatStore | None = None
     routing: dict[str, str | int] = {
-        "task_type": "requirements_clarification",
+        "task_type": "requirements_understanding",
         "selected_provider": "groq",
         "selected_model": provider.model,
-        "reason": "Configured clarification route",
-        "expected_capability": "conversational clarification",
+        "reason": "Configured model interprets the conversation and current review state",
+        "expected_capability": "structured understanding and conversational intent",
         "budget_class": "free_quota",
-        "max_output_tokens": 512,
-        "timeout_seconds": 45,
+        "max_output_tokens": MAX_OUTPUT_TOKENS,
+        "timeout_seconds": POLICY["execution"]["timeout_seconds"],
         "prompt_version": PROMPT_VERSION,
         "policy_version": "chat-routing-v1",
     }
@@ -152,7 +159,7 @@ async def chat(
                 uuid4(),
                 None,
                 messages,
-                routing_for(messages, routing, intake),
+                routing,
                 intake=intake,
             )
     except IntegrityError as error:
@@ -216,6 +223,15 @@ async def chat(
         nonlocal usage, status, error_code
         reply = ""
         outcome = turn.intake
+        report: dict[str, object] | None = None
+
+        async def record(entry: dict[str, Any]) -> None:
+            if store is not None and owner is not None:
+                await run_in_threadpool(store.record_step, owner, turn.run_id, entry)
+
+        context = ResearchContext(
+            cast(ResearchModel, provider), sources, record=record, owner=owner
+        )
         try:
             yield encode_event(
                 {
@@ -233,10 +249,11 @@ async def chat(
                         "usage": turn.replay_usage or {},
                         "intake": outcome.model_dump(mode="json") if outcome else None,
                         "state_token": None,
+                        "report": turn.replay_report,
                     }
                 )
                 return
-            async with asyncio.timeout(45):
+            async with asyncio.timeout(POLICY["execution"]["timeout_seconds"]):
                 with (
                     trace_turn(owner, turn.run_id, provider.model)
                     if turn.routing["selected_provider"] != "internal"
@@ -244,16 +261,20 @@ async def chat(
                 ):
                     async for event in chat_graph.astream(
                         {"messages": turn.messages, "intake": turn.intake},
-                        context=ChatContext(provider),
+                        context=ChatContext(provider, context),
                         stream_mode="custom",
                     ):
                         if event.get("type") == "intake":
                             outcome = IntakeState.model_validate(event["state"])
                             continue
+                        if event.get("type") == "report":
+                            report = event["report"]
+                            continue
                         if event.get("type") == "delta":
                             reply += event["text"]
                         if event.get("type") == "usage":
-                            usage = event["usage"]
+                            for key, value in event["usage"].items():
+                                usage[key] = usage.get(key, 0) + value
                         yield encode_event(event)
                 if not reply.strip():
                     raise ValueError("Empty reply")
@@ -268,6 +289,7 @@ async def chat(
                         int((time.perf_counter() - started) * 1000),
                         None,
                         outcome,
+                        report,
                     )
                 status = "completed"
             token = (
@@ -283,6 +305,7 @@ async def chat(
                     "usage": usage,
                     "intake": outcome.model_dump(mode="json") if outcome else None,
                     "state_token": token,
+                    "report": report,
                 }
             )
         except (TimeoutError, APITimeoutError):

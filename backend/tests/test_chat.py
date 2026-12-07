@@ -2,8 +2,8 @@ import json
 from uuid import uuid4
 
 import pytest
+from chat_fakes import SyntheticResearchModel, SyntheticSources, summary
 from chat_fakes import response as model_response
-from chat_fakes import summary
 from fastapi.testclient import TestClient
 
 from vendor_intelligence.api import app
@@ -13,9 +13,9 @@ from vendor_intelligence.intake import UnderstandingDecision
 
 @pytest.fixture
 def fake_provider():
-    from vendor_intelligence.chat_api import get_provider
+    from vendor_intelligence.chat_api import get_provider, get_sources
 
-    class Provider:
+    class Provider(SyntheticResearchModel):
         model = "synthetic-model"
         calls = 0
 
@@ -25,10 +25,12 @@ def fake_provider():
             self.calls += 1
             return self.planned or model_response(), {}
 
+    app.dependency_overrides[get_sources] = lambda: SyntheticSources()
     provider = Provider()
     app.dependency_overrides[get_provider] = lambda: provider
     yield provider
     app.dependency_overrides.pop(get_provider, None)
+    app.dependency_overrides.pop(get_sources, None)
 
 
 @pytest.mark.parametrize(
@@ -99,7 +101,7 @@ def test_tenth_answer_can_be_understood_without_a_history_rejection(fake_provide
     reply = "".join(item.get("text", "") for item in events)
     assert "Alerts within five minutes are fine" in reply
     assert "unresolved" in reply
-    assert "research is not connected" in reply
+    assert "public sources" in reply
     assert events[-1]["type"] == "completed"
     assert fake_provider.calls == 1
 
@@ -128,10 +130,10 @@ def test_model_summary_then_natural_confirmation_preserves_the_same_brief(fake_p
         json.loads(line[6:]) for line in second.text.splitlines() if line.startswith("data: ")
     ]
     assert events[-1]["type"] == "completed"
-    assert events[-1]["intake"]["phase"] == "execution_blocked"
+    assert events[-1]["intake"]["phase"] == "report_review"
     assert events[-1]["intake"]["brief_id"] == completed["intake"]["brief_id"]
     assert events[-1]["intake"]["brief"] == completed["intake"]["brief"]
-    assert "cannot start" in second.text
+    assert "comparison is ready" in second.text
 
 
 def test_tampered_guest_review_state_is_rejected_before_a_model_call(fake_provider):
@@ -236,7 +238,9 @@ def test_disconnect_before_body_iteration_releases_execution_slot(fake_provider)
     from vendor_intelligence.chat_contracts import ChatRequest
 
     async def exercise():
-        response = await chat(ChatRequest(request_id=uuid4(), message="Help"), fake_provider, None)
+        response = await chat(
+            ChatRequest(request_id=uuid4(), message="Help"), fake_provider, None, SyntheticSources()
+        )
 
         async def receive():
             return {"type": "http.disconnect"}
@@ -271,9 +275,9 @@ def test_chat_rejects_client_system_instructions(monkeypatch):
 
 
 def test_guest_chat_streams_without_a_database(monkeypatch):
-    from vendor_intelligence.chat_api import get_provider
+    from vendor_intelligence.chat_api import get_provider, get_sources
 
-    class Provider:
+    class Provider(SyntheticResearchModel):
         model = "synthetic-model"
 
         async def understand(self, messages, state):
@@ -300,3 +304,4 @@ def test_guest_chat_streams_without_a_database(monkeypatch):
         assert events[-1]["usage"]["output_tokens"] == 5
     finally:
         app.dependency_overrides.pop(get_provider, None)
+    app.dependency_overrides.pop(get_sources, None)

@@ -1,3 +1,5 @@
+"""Structured agent understanding, provenance, and review-state transitions."""
+
 import hashlib
 import json
 import secrets
@@ -8,9 +10,9 @@ from uuid import UUID, uuid4
 import jwt
 from pydantic import BaseModel, ConfigDict, Field
 
-from vendor_intelligence.chat_contracts import ChatMessage
+from vendor_intelligence.chat_contracts import MAX_TURNS, ChatMessage
 
-SUMMARY_PROMPT_VERSION = "intake-understanding-v1"
+SUMMARY_PROMPT_VERSION = "intake-understanding-v2"
 _guest_key = secrets.token_bytes(32)
 _audience = "techdiligence:guest-intake-state"
 
@@ -24,7 +26,7 @@ class BriefItem(BaseModel):
         "Preference for should/prefer/maybe. Context for forecasts, target ranges and "
         "descriptive facts, including expected requests/day. Unknown for uncertainty."
     )
-    source_index: int = Field(ge=0, le=38)
+    source_index: int = Field(ge=0, le=2 * (MAX_TURNS - 1))
     source_quote: str = Field(
         min_length=1,
         max_length=300,
@@ -53,8 +55,12 @@ class DecisionEnvelope(BaseModel):
 class IntakeState(BaseModel):
     model_config = ConfigDict(extra="forbid")
     brief_id: UUID
-    phase: Literal["awaiting_confirmation", "execution_blocked"]
+    phase: Literal[
+        "awaiting_confirmation", "execution_blocked", "research_ready", "report_review", "completed"
+    ]
     brief: Brief
+    report_id: UUID | None = None
+    report_summary: str | None = Field(default=None, max_length=5000)
 
 
 def verify_brief(brief: Brief, messages: list[ChatMessage]) -> None:
@@ -93,12 +99,22 @@ def apply_decision(
         return decision.reply, state
     if state is None or decision.reply:
         raise ValueError("A reviewed brief is required before confirmation")
-    snapshot = state.model_copy(update={"phase": "execution_blocked"})
+    if state.phase == "report_review" and state.report_id is not None:
+        return (
+            "Your reviewed comparison is accepted. "
+            "Its evidence and limitations remain part of the record.",
+            state.model_copy(update={"phase": "completed"}),
+        )
+    if state.phase == "completed":
+        return (
+            "This comparison has already been accepted. "
+            "Send changed requirements to start a revised assessment.",
+            state,
+        )
     return (
-        "Your requirements are confirmed. Vendor research is not connected in this build, "
-        "so I cannot start an assessment yet. No vendor research or recommendation has "
-        "been produced. You can send corrections to revise the confirmed brief."
-    ), snapshot
+        "Your requirements are confirmed. Starting bounded public-source research.\n\n",
+        state.model_copy(update={"phase": "research_ready"}),
+    )
 
 
 def render_brief(brief: Brief) -> str:
@@ -114,7 +130,7 @@ def render_brief(brief: Brief) -> str:
         + "\n\n".join(lines)
         + "\n\nThese are my interpretations of your input, not verified vendor or legal facts. "
         "Unknown details remain unresolved. Confirm this understanding or send corrections. "
-        "Vendor research is not connected in this build."
+        "After confirmation, we can research public sources and prepare a comparison for review."
     )
 
 

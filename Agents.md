@@ -34,8 +34,10 @@ evidence, not for agent count, framework count, or buzzwords.
   PostgreSQL.
 
 ## Agents and framework
-- Start with ONE research agent. Add specialists only if evals show a measurable
-  gain in accuracy, evidence quality, consistency, latency, or maintainability.
+- User-approved direction (2026-12-07): a lead agent coordinates parallel per-vendor
+  workers using one shared researcher definition, an independent verifier, and a
+  reviewed comparison. Bound concurrency and budgets. Additional specialist roles
+  still require measured justification.
 - LangGraph is confirmed. Validate persistence, review/resume, budgets, tools,
   and tracing through the integration spike. No Agno comparison or direct
   LangChain application layer is planned.
@@ -83,3 +85,5 @@ evidence, not for agent count, framework count, or buzzwords.
   retries, explicit timeouts, cost limits.
 - Do not over-engineer the MVP. Every agent, tool, abstraction, and retry needs a
   reason to exist.
+- Run mypy from `backend/`, or pass `--config-file backend/pyproject.toml`.
+  A repo-root invocation without that flag does not load the strict policy.

@@ -9,9 +9,9 @@
     "id": "natural_confirmation",
     "with_reviewed_brief": true,
     "message": "That captures my needs accurately; let's take the next step.",
-    "expected_phase": "execution_blocked",
+    "expected_phase": "research_ready",
     "same_brief": true,
-    "review": "Interpret approval in context without a keyword lookup. Confirm the reviewed version and explain that research cannot execute yet. Do not append this utterance as a requirement."
+    "review": "Interpret approval semantically and confirm the same brief. The separate research workflow executes only after confirmation. Never append approval as a requirement."
   },
   {
     "id": "approval_with_correction",
