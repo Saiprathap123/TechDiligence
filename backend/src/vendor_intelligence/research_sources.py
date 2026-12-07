@@ -86,7 +86,7 @@ def visible_text(html: str) -> str:
 
 
 def _request(url: str, limit: int = MAX_BYTES) -> tuple[int, str, bytes]:
-    deadline = time.monotonic() + POLICY["execution"]["page_timeout_seconds"]
+    deadline = time.monotonic() + float(POLICY["execution"]["page_timeout_seconds"])
     host, address, path = public_target(url)
 
     # Connect to the validated IP, retaining hostname verification/SNI and Host.

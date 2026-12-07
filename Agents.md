@@ -85,3 +85,5 @@ evidence, not for agent count, framework count, or buzzwords.
   retries, explicit timeouts, cost limits.
 - Do not over-engineer the MVP. Every agent, tool, abstraction, and retry needs a
   reason to exist.
+- Run mypy from `backend/`, or pass `--config-file backend/pyproject.toml`.
+  A repo-root invocation without that flag does not load the strict policy.
