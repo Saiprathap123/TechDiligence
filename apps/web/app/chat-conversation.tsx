@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { readChat, type Intake, type Message } from "../lib/chat-stream";
+import { readChat, type EvidenceReport, type Intake, type Message } from "../lib/chat-stream";
+import EvidenceComparison from "./evidence-report";
 
 type Props = {
   signedIn: boolean; conversationId: string | null; onRunning: (busy: boolean) => void;
@@ -17,6 +18,8 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
   const [loading, setLoading] = useState(Boolean(conversationId));
   const [error, setError] = useState("");
   const [intake, setIntake] = useState<Intake | null>(null);
+  const [report, setReport] = useState<EvidenceReport | null>(null);
+  const [progress, setProgress] = useState<string[]>([]);
   const stateToken = useRef<string | null>(null);
   const active = useRef<AbortController | null>(null);
   const currentId = useRef(conversationId);
@@ -33,6 +36,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
           setMessages(result.messages);
           completeHistory.current = result.messages;
           setIntake(result.intake ?? null);
+          setReport(result.report ?? null);
           if (["failed", "cancelled", "running"].includes(result.last_run_status)) {
             setStage(`Previous response: ${result.last_run_status}`);
             setError("The previous response did not finish. You can send a new message or start a new chat.");
@@ -49,17 +53,19 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
     const text = input.trim();
     const controller = new AbortController();
     active.current = controller;
-    const deadline = setTimeout(() => controller.abort("timeout"), 60000);
+    const deadline = setTimeout(() => controller.abort("timeout"), 260000);
     const previous = completeHistory.current;
     let answer = "";
     let completed = false;
     let accepted = false;
     let nextIntake: Intake | null = null;
     let nextToken: string | null = null;
+    let nextReport: EvidenceReport | null = null;
     setMessages(items => [...items, { role: "user", content: text }]);
     setInput(""); setPartial(""); setError(""); setBusy(true);
     onRunning(true);
     setStage("Connecting");
+    setProgress([]);
     try {
       const response = await fetch("/api/chat/stream", {
         method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
@@ -72,16 +78,21 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
       }
       await readChat(response, event => {
         if (event.type === "started") { currentId.current = event.conversation_id; accepted = true; }
-        if (event.type === "stage") setStage(event.message);
+        if (event.type === "stage") {
+          setStage(event.message);
+          setProgress(items => [...items.slice(-29), event.message]);
+        }
         if (event.type === "delta") { answer += event.text; setPartial(answer); }
         if (event.type === "completed") {
           completed = true; nextIntake = event.intake ?? null; nextToken = event.state_token ?? null;
+          nextReport = event.report ?? null;
         }
       });
       if (!completed) throw new Error("Response did not complete");
       completeHistory.current = [...previous, { role: "user", content: text }, { role: "assistant", content: answer }];
       setMessages(items => [...items, { role: "assistant", content: answer }]);
       setIntake(nextIntake); stateToken.current = nextToken;
+      if (nextReport) setReport(nextReport);
       setPartial(""); setStage("Response complete");
     } catch (error) {
       setInput(text);
@@ -102,7 +113,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
       <p className="eyebrow">Your technical decision</p>
       <h1 id="chat-title">What are you building or improving?</h1>
       <p>Describe your idea, current stack, or technologies to compare. We’ll clarify what matters.</p>
-      <p className="release-note">Available now: requirements conversation. Vendor research, source verification, and recommendations are upcoming.</p>
+      <p className="release-note">Confirm your requirements to start bounded public-source research, verification, and comparison. Search keywords go to Exa; research uses Groq. Do not share confidential information.</p>
     </div>
     <div className="transcript" aria-label="Conversation messages" role="region">
       {!messages.length && !loading && <p className="empty-chat">For example: “I’m building a RAG application. Compare vector databases for 10 million vectors, with Python support and a $100 monthly budget.”</p>}
@@ -113,10 +124,16 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
       {partial && <article className="message assistant partial"><h2>TechDiligence · {busy ? "responding" : "incomplete"}</h2><p>{partial}</p></article>}
     </div>
     <div className="execution-status" role="status" aria-label="Agent status" aria-live="polite">{stage}</div>
+    {progress.length > 0 && <details className="agent-progress"><summary>Agent activity ({progress.length} steps)</summary>
+      <ol>{progress.map((item, index) => <li key={index}>{item}</li>)}</ol>
+    </details>}
     {intake && <p className="release-note" role="status" aria-label="Assessment state">
       {intake.phase === "awaiting_confirmation" ? "Understanding ready for your review. Confirm it or send corrections." :
-        "Requirements confirmed. Execution is blocked because vendor research is not connected yet."}
+        intake.phase === "completed" ? "Comparison accepted for this reviewed version." :
+        intake.phase === "report_review" ? "Requirements confirmed. Comparison ready for your review." :
+        "Requirements confirmed. Research is pending."}
     </p>}
+    {report && intake?.report_id === report.id && <EvidenceComparison report={report} accepted={intake.phase === "completed"} />}
     {error && <p role="alert" aria-label="Chat error" className="error">{error}</p>}
     <form className="composer" onSubmit={send}>
       <label htmlFor="message">Message</label>
