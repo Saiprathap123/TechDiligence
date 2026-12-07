@@ -34,8 +34,10 @@ evidence, not for agent count, framework count, or buzzwords.
   PostgreSQL.
 
 ## Agents and framework
-- Start with ONE research agent. Add specialists only if evals show a measurable
-  gain in accuracy, evidence quality, consistency, latency, or maintainability.
+- User-approved direction (2026-12-07): a lead agent coordinates parallel per-vendor
+  workers using one shared researcher definition, an independent verifier, and a
+  reviewed comparison. Bound concurrency and budgets. Additional specialist roles
+  still require measured justification.
 - LangGraph is confirmed. Validate persistence, review/resume, budgets, tools,
   and tracing through the integration spike. No Agno comparison or direct
   LangChain application layer is planned.

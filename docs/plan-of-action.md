@@ -2,6 +2,24 @@
 
 Date: 2026-12-04 (Asia/Calcutta)
 
+## Active feature: evidence-backed agent workflow (2026-12-07)
+
+The user approved a complete bounded workflow: lead planning, parallel per-candidate workers using one researcher definition, independent claim verification, synthesis, and explicit human acceptance. This supersedes the older sequential one-researcher delivery plan below. No additional framework or LangChain application layer is introduced.
+
+Acceptance contract: confirmation starts research; actual stages stream to chat with Stop; every immutable brief item/candidate pair has met/unmet/unknown/conflicting; factual findings require exact retrieved excerpts, recognized official attribution, and verifier support; contradictory claims preserve both sources; unmet needs affirmative evidence. Human acceptance binds to the report and brief IDs. Correction invalidates the reviewed version. Guests retain results only in memory; signed-in results, routing-before-call records, usage and review state stay in PostgreSQL. Langfuse receives signed-in safe metadata only.
+
+Implementation order: (1) typed evidence and frozen synthetic control tests, (2) restricted discovery/retrieval, (3) bounded graph, (4) chat/report persistence and review, (5) browser evidence panels, (6) live semantic evals, security/ownership/cancellation checks and integrated review. Commits mark working increments; open one coherent feature PR after verification. Do not add another proposal document.
+
+Limits: 2 candidates when none are named, up to 5 explicitly scoped candidates; 2 pages per candidate; 2 concurrent workers/model calls per assessment; at most 12 research calls plus 1 intake call, 2,048 output tokens/call, 45,000 input characters/research call, and a 240-second request deadline. No retries or paid fallback. Free-quota availability is an account constraint, not a guarantee of remaining quota. Model-token usage and latency are recorded; dollar cost remains unestimated until a versioned pricing policy exists. Stop/disconnect cancels request-scoped work; durable worker/restart recovery is not implemented by this slice.
+
+External discovery: [Exa MCP](https://exa.ai/mcp), fixed keyless endpoint `https://mcp.exa.ai/mcp?tools=web_search_exa`, allowlisted `web_search_exa` only. [Official repository](https://github.com/exa-labs/exa-mcp-server) verified public, MIT, not archived, last push 2026-12-02. A generic public-documentation query passed against the live endpoint. No API key, user bearer token, upstream credential, sampling, roots, elicitation or agent execution is enabled. Queries use product/capability keywords; the UI discloses sharing. Search snippets are discovery hints, never authoritative evidence. Free limits produce visible gaps, not automatic account upgrades.
+
+Protocol: official Python SDK 2.3.0, [current protocol and compatibility](https://py.sdk.modelcontextprotocol.io/whats-new/), [client transports](https://py.sdk.modelcontextprotocol.io/client/transports/). The SDK probes discovery and supports legacy negotiation for existing servers. [LangGraph Send](https://docs.langchain.com/oss/python/langgraph/graph-api#send) supplies bounded fan-out and a verification barrier.
+
+Retrieval: public HTTPS only, all DNS answers checked, validated IP pinned to the socket with original TLS hostname/SNI, no redirects/proxies/cookies/auth, no query-string credentials, bounded bytes/socket time, supported text types, robots checked before each page. Unavailable/blocked content stays unknown. Known publisher domains are an explicit attribution registry in `research-policy.toml`; other publishers cannot establish factual verdicts in this initial release. Full page content exists only in working memory; retained evidence contains short exact excerpts and full-response hashes, not snapshots. Publication dates remain unknown. Evidence older than one day must be refreshed; this conservative initial rule applies to all source types. This does not implement arbitrary site-specific legal interpretation or grant permission to archive sites.
+
+Remaining release limits: frozen synthetic tests establish controls, not broad vendor accuracy; independent model verification remains fallible; two pages cannot establish exhaustive coverage; dynamic pages/PDFs/redirects may be unavailable; real multi-process budgets, durable job recovery, hosted deployment and internal evidence MCP are subsequent work. Do not describe this development slice as production-ready.
+
 ## Cleanup and next feature (2026-12-06)
 
 Keep `intake.py`: it owns the agent-understood brief, provenance validation, and human-review transitions. It is separate from the retired scope form. Request contracts, model execution, HTTP/SSE, storage records/transactions, and tracing retain distinct responsibilities.

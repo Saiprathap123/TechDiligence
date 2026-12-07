@@ -43,7 +43,7 @@ Use four verdicts: met/unmet/unknown/conflicting. Community sources alone cannot
 - One validated category and two candidates first; broader category coverage follows evaluation.
 - Users confirm inferred requirements and stack information.
 - Documentation can establish documented capabilities, not production outcomes.
-- One researcher initially. LangGraph, Langfuse, PostgreSQL, FastAPI, and Next.js are user-confirmed. No Agno comparison or direct LangChain application layer is planned. Validate the chosen stack integration; model/provider selection remains open.
+- A lead agent, parallel per-vendor research workers sharing one definition, and an independent verifier are approved. LangGraph, Langfuse, PostgreSQL, FastAPI, and Next.js are user-confirmed. No Agno comparison or direct LangChain application layer is planned. Validate the chosen stack integration; model/provider selection remains open.
 
 ## Open decisions
 
