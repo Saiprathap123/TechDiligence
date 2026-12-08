@@ -21,6 +21,12 @@ class Requirement(StrictModel):
 class Candidate(StrictModel):
     id: str = Field(min_length=1, max_length=40)
     name: str = Field(min_length=1, max_length=80)
+    vendor: str = Field(
+        min_length=1,
+        max_length=80,
+        description="The company that publishes the product (LangChain for LangSmith); "
+        "repeat the name when product and company are the same.",
+    )
     query: str = Field(min_length=1, max_length=300)
 
 
@@ -74,7 +80,7 @@ class DraftFinding(StrictModel):
     requirement_id: str = Field(max_length=40)
     claim: str = Field(min_length=1, max_length=350)
     verdict: Literal["met", "unmet", "unknown", "conflicting"]
-    quotes: list[Quotation] = Field(max_length=2)
+    quotes: list[Quotation] = Field(max_length=4)
 
 
 class ResearchDraft(StrictModel):
@@ -117,6 +123,19 @@ class SynthesisCheck(StrictModel):
     reason: str = Field(min_length=1, max_length=350)
 
 
+class CostEstimate(StrictModel):
+    """One priced plan for the buyer's stated volume; every number is computed by code."""
+
+    vendor_id: str
+    plan: str
+    status: Literal["computed", "needs_input", "custom_quote", "over_plan_limit"]
+    monthly_usd: float | None
+    is_lower_bound: bool
+    fits_budget: Literal["yes", "no", "unknown"]
+    assumptions: list[str]
+    evidence_ids: list[str]
+
+
 class Report(StrictModel):
     id: UUID
     brief_id: UUID
@@ -128,6 +147,9 @@ class Report(StrictModel):
     limitations: list[str]
     review_status: Literal["pending", "accepted"] = "pending"
     research_status: Literal["complete", "incomplete"] = "complete"
+    context: list[str] = Field(default_factory=list)
+    cost_estimates: list[CostEstimate] = Field(default_factory=list)
+    budget_cap_usd: float | None = None
 
 
 def check_finding(finding: Finding, evidence: list[Evidence]) -> Finding:

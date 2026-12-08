@@ -122,3 +122,34 @@ def test_guest_state_is_bound_to_the_history_and_cannot_be_forged():
     changed = [*messages[:-1], ChatMessage(role="user", content="Different scope")]
     with pytest.raises(ValueError):
         read_guest_state(token, changed)
+
+
+def test_quote_survives_line_wrapping_and_stores_the_original_text():
+    wrapped = "Must have end-to-end traces of every model call and\ntool call."
+    source = [ChatMessage(role="user", content=wrapped)]
+    value = Brief.model_validate(
+        {
+            "items": [
+                {
+                    "topic": "Tracing",
+                    "understanding": "End-to-end traces of model and tool calls are required.",
+                    "kind": "constraint",
+                    "source_index": 0,
+                    "source_quote": "end-to-end traces of every model call and tool call",
+                }
+            ]
+        }
+    )
+    verify_brief(value, source)
+    # The persisted excerpt is the user's actual text, not the model's re-wrapped copy.
+    assert value.items[0].source_quote == "end-to-end traces of every model call and\ntool call"
+
+
+def test_whitespace_tolerance_never_accepts_different_words():
+    source = [ChatMessage(role="user", content="Traces of every model call and\ntool call")]
+    value = brief().model_copy(deep=True)
+    value.items = value.items[:1]
+    value.items[0].source_index = 0
+    value.items[0].source_quote = "traces of every model call and payment call"
+    with pytest.raises(ValueError):
+        verify_brief(value, source)

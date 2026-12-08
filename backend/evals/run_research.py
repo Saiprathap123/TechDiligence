@@ -16,7 +16,7 @@ from vendor_intelligence.research_contracts import (
     SynthesisCheck,
     Verifications,
 )
-from vendor_intelligence.research_sources import POLICY, Page
+from vendor_intelligence.research_sources import Page
 
 
 async def evaluate(corpus: bytes) -> dict[str, object]:
@@ -236,18 +236,15 @@ async def check_planning() -> dict[str, object]:
     for text, named in cases:
         value, usage = await model.generate(
             "plan",
-            {
-                "requirements": [{"id": "r1", "text": text, "kind": "context"}],
-                "official_source_catalog": list(POLICY["official_domains"]),
-            },
+            {"requirements": [{"id": "r1", "text": text, "kind": "context"}]},
             ResearchPlan,
         )
         names = {item.name.casefold() for item in value.candidates}
-        allowed = {"langfuse", "langsmith", "phoenix", "grafana", "signoz", "datadog"}
+        # Unnamed: two products, none a complementary instrumentation layer.
         passed = (
             (names == {"opentelemetry", "datadog"})
             if named
-            else (len(names) == 2 and names <= allowed)
+            else (len(names) == 2 and not any("opentelemetry" in name for name in names))
         )
         outcomes.append(
             {

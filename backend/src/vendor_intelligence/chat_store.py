@@ -3,10 +3,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from vendor_intelligence.chat_contracts import MAX_TURNS, ChatMessage, ChatRequest
+from vendor_intelligence.chat_contracts import ChatMessage, ChatRequest
 from vendor_intelligence.chat_models import ChatActivity, ChatRun, Conversation
 from vendor_intelligence.intake import IntakeState
 
@@ -96,17 +96,8 @@ class ChatStore:
                 active.error_code = "interrupted"
                 session.add(ChatActivity(actor_id=owner, run_id=active.id, event_type="run.failed"))
                 session.flush()
-            count = session.scalar(
-                select(func.count())
-                .select_from(ChatRun)
-                .where(ChatRun.conversation_id == conversation.id)
-            )
-            if count is not None and count >= MAX_TURNS:
-                raise ChatLimit
             messages = [ChatMessage.model_validate(item) for item in conversation.messages]
             messages.append(ChatMessage(role="user", content=request.message))
-            if sum(len(item.content) for item in messages) > 24000:
-                raise ChatLimit
             intake = (
                 IntakeState.model_validate(conversation.intake) if conversation.intake else None
             )
@@ -185,7 +176,7 @@ class ChatStore:
             )
             if run is None or run.status != "running":
                 raise ConversationNotFound
-            if len(run.steps) >= 26:
+            if len(run.steps) >= 5000:
                 raise ChatLimit
             run.steps = [*run.steps, entry]
 

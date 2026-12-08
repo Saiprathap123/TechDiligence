@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -10,9 +11,9 @@ from uuid import UUID, uuid4
 import jwt
 from pydantic import BaseModel, ConfigDict, Field
 
-from vendor_intelligence.chat_contracts import MAX_TURNS, ChatMessage
+from vendor_intelligence.chat_contracts import ChatMessage
 
-SUMMARY_PROMPT_VERSION = "intake-understanding-v2"
+SUMMARY_PROMPT_VERSION = "intake-understanding-v3"
 _guest_key = secrets.token_bytes(32)
 _audience = "techdiligence:guest-intake-state"
 
@@ -22,11 +23,12 @@ class BriefItem(BaseModel):
     topic: str = Field(min_length=1, max_length=80)
     understanding: str = Field(min_length=1, max_length=350)
     kind: Literal["constraint", "preference", "context", "unknown"] = Field(
-        description="Constraint only for an explicit non-negotiable must/required/hard cap. "
-        "Preference for should/prefer/maybe. Context for forecasts, target ranges and "
-        "descriptive facts, including expected requests/day. Unknown for uncertainty."
+        description="Constraint for something the solution must do or provide, stated as a "
+        "need/must/required, or an explicit hard cap. Preference for a capability stated as "
+        "should/prefer/nice to have. Context only for facts about the buyer's situation: "
+        "forecasts, target ranges, team size, descriptive numbers. Unknown for uncertainty."
     )
-    source_index: int = Field(ge=0, le=2 * (MAX_TURNS - 1))
+    source_index: int = Field(ge=0)
     source_quote: str = Field(
         min_length=1,
         max_length=300,
@@ -74,6 +76,13 @@ def verify_brief(brief: Brief, messages: list[ChatMessage]) -> None:
             candidate = item.source_quote.rstrip(".!?,;: \t\r\n")
             if candidate and candidate in source.content:
                 item.source_quote = candidate
+            elif candidate:
+                # The model may re-wrap pasted text. Match the same words across any run of
+                # whitespace and persist the user's actual text, never the model's copy.
+                words = re.escape(candidate).replace(r"\ ", " ").split()
+                match = re.search(r"\s+".join(words), source.content) if words else None
+                if match:
+                    item.source_quote = match.group(0)
         if source.role != "user" or item.source_quote not in source.content:
             raise ValueError("Summary item must cite supplied user context")
     if len({item.topic.strip().casefold() for item in brief.items}) != len(brief.items):
@@ -92,7 +101,7 @@ def apply_decision(
         )
         structured = render_brief(snapshot.brief)
         text = f"{decision.reply.strip()}\n\n{structured}" if decision.reply.strip() else structured
-        return text if len(text) <= 6000 else structured, snapshot
+        return text, snapshot
     if decision.intent == "respond":
         if not decision.reply.strip():
             raise ValueError("An answer is required")

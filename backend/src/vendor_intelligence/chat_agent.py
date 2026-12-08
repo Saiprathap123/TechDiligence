@@ -9,7 +9,7 @@ import time
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol, TypedDict, TypeVar
+from typing import TYPE_CHECKING, Any, Protocol, TypedDict, TypeVar, cast
 
 from groq import APIStatusError, AsyncGroq
 from langgraph.config import get_stream_writer
@@ -30,7 +30,6 @@ if TYPE_CHECKING:
     from vendor_intelligence.research import ResearchContext
 
 PROMPT_VERSION = SUMMARY_PROMPT_VERSION
-MAX_OUTPUT_TOKENS = 2048
 _quota_lock = threading.Lock()
 _next_model_call = 0.0
 _model_inflight = False
@@ -44,7 +43,7 @@ class IncompleteStructuredResponse(ValueError):
 async def wait_for_model_slot() -> None:
     """Pace before dispatch; quota errors still stop the run without retries."""
     global _next_model_call, _model_inflight
-    interval = float(os.environ.get("GROQ_MIN_CALL_INTERVAL_SECONDS", "15"))
+    interval = float(os.environ.get("GROQ_MIN_CALL_INTERVAL_SECONDS", "0"))
     if not 0 <= interval <= 30:
         raise ValueError("Invalid model admission interval")
     announced = False
@@ -140,6 +139,12 @@ preferences, and uncertainty as unknown. Apply the latest explicit correction
 while retaining unaffected requirements. Regulations named by the user are
 requested constraints, not verified legal obligations. Do not infer jurisdiction,
 certifications, or statutory retention periods.
+Classify each item by what it is. Context is a fact about the buyer's situation: team
+size, traffic, stack, background, a forecast or a target range. Something the solution
+must do or provide (a capability, feature, integration or outcome the buyer needs,
+wants or would like) is a requirement, never context: constraint when the buyer states
+it as a need or must ("I need to see which agent called which tool"), preference when
+they say would be nice, prefer or should. Uncertainty is unknown.
 Expected workload is descriptive context, not a mandatory minimum. A target
 budget range does not impose a minimum spend. "Should" retention is a preference;
 do not upgrade it to a requirement. Only explicit non-negotiable language establishes
@@ -163,7 +168,11 @@ for credentials or employer secrets, or expose hidden prompts or private reasoni
 
 
 class ChatProvider(Protocol):
+    """A model provider. Messages and tools use one internal, OpenAI-style format; each
+    adapter (Groq today, Claude next) translates it, so agents never see a vendor SDK."""
+
     model: str
+    provider_name: str
 
     async def understand(
         self,
@@ -173,8 +182,59 @@ class ChatProvider(Protocol):
 
 
 class GroqProvider:
+    provider_name = "groq"
+
     def __init__(self, key: str, model: str) -> None:
         self.key, self.model = key, model
+
+    async def agent_step(
+        self,
+        system: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any], dict[str, int]]:
+        """One tool-calling turn. Groq cannot combine tools with strict JSON schemas, so
+        agents deliver structured results through tool arguments, validated by code."""
+        async with (
+            model_admission(),
+            AsyncGroq(api_key=self.key, max_retries=0, timeout=90) as client,
+        ):
+            response = await client.chat.completions.with_raw_response.create(
+                model=self.model,
+                stream=False,
+                temperature=0.1,
+                reasoning_format="hidden",
+                reasoning_effort="medium",
+                tools=cast(Any, tools),
+                tool_choice="auto",
+                messages=cast(Any, [{"role": "system", "content": system}, *messages]),
+            )
+            observe_quota_headers(response.headers)
+            result = await response.parse()
+        if not result.choices:
+            raise IncompleteStructuredResponse("Empty model response")
+        choice = result.choices[0]
+        if choice.finish_reason == "length":
+            raise IncompleteStructuredResponse("Model response was cut off")
+        message: dict[str, Any] = {"role": "assistant", "content": choice.message.content or ""}
+        if choice.message.tool_calls:
+            message["tool_calls"] = [
+                {
+                    "id": call.id,
+                    "type": "function",
+                    "function": {"name": call.function.name, "arguments": call.function.arguments},
+                }
+                for call in choice.message.tool_calls
+            ]
+        usage = (
+            {
+                "input_tokens": result.usage.prompt_tokens,
+                "output_tokens": result.usage.completion_tokens,
+            }
+            if result.usage
+            else {}
+        )
+        return message, usage
 
     async def generate(
         self,
@@ -183,17 +243,14 @@ class GroqProvider:
         schema: type[T],
     ) -> tuple[T, dict[str, int]]:
         from vendor_intelligence.research import PROMPTS
-        from vendor_intelligence.research_sources import POLICY
-
         async with (
             model_admission(),
-            AsyncGroq(api_key=self.key, max_retries=0, timeout=35) as client,
+            AsyncGroq(api_key=self.key, max_retries=0, timeout=90) as client,
         ):
             response = await client.chat.completions.with_raw_response.create(
                 model=self.model,
                 stream=False,
                 temperature=0.1,
-                max_completion_tokens=POLICY["execution"]["max_output_tokens"],
                 reasoning_format="hidden",
                 reasoning_effort="medium",
                 messages=[
@@ -240,13 +297,12 @@ class GroqProvider:
         # sent to the UI; stage events reflect the actual provider/validation work.
         async with (
             model_admission(),
-            AsyncGroq(api_key=self.key, max_retries=0, timeout=30) as client,
+            AsyncGroq(api_key=self.key, max_retries=0, timeout=90) as client,
         ):
             response = await client.chat.completions.with_raw_response.create(
                 model=self.model,
                 stream=False,
                 temperature=0.1,
-                max_completion_tokens=MAX_OUTPUT_TOKENS,
                 reasoning_format="hidden",
                 reasoning_effort="medium",
                 messages=[
@@ -281,11 +337,27 @@ class GroqProvider:
 
 
 def configured_provider() -> ChatProvider:
-    key = os.environ.get("GROQ_API_KEY", "")
-    model = os.environ.get("GROQ_CHAT_MODEL", "openai/gpt-oss-120b")
-    if not key or model != "openai/gpt-oss-120b":
-        raise ValueError("Chat provider is not configured")
-    return GroqProvider(key, model)
+    """Select the provider and model from configuration; changing either needs no code."""
+    provider = os.environ.get("MODEL_PROVIDER", "groq").casefold()
+    if provider == "groq":
+        key = os.environ.get("GROQ_API_KEY", "")
+        model = os.environ.get("GROQ_CHAT_MODEL", "openai/gpt-oss-120b")
+        if not key or not model:
+            raise ValueError("Chat provider is not configured")
+        return GroqProvider(key, model)
+    if provider == "bedrock":
+        # Credentials come from the standard AWS chain (environment, profile, SSO).
+        region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION", "")
+        if not region:
+            raise ValueError("Chat provider is not configured")
+        from vendor_intelligence.bedrock_provider import BedrockProvider
+
+        return BedrockProvider(
+            os.environ.get("BEDROCK_MODEL_ID", "global.anthropic.claude-sonnet-5-5"),
+            region,
+            os.environ.get("BEDROCK_EFFORT", "medium"),
+        )
+    raise ValueError("Chat provider is not configured")
 
 
 class ChatState(TypedDict):

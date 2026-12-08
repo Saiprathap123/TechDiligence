@@ -1,0 +1,556 @@
+"""Tool-using researcher agent: a LangGraph loop (model -> tools -> model) per candidate.
+
+The agent chooses what to search, which pages to read and what to record. Code owns the
+contracts: it only fetches same-host URLs, only lets findings cite passages the agent has
+actually been shown, keeps every request small by rebuilding the context from a compact
+ledger, and guarantees the loop can stop.
+"""
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any, Literal, TypedDict
+from urllib.parse import urlsplit
+
+from langgraph.config import get_stream_writer
+from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
+from pydantic import ValidationError
+
+from vendor_intelligence.pricing import PricePlan
+from vendor_intelligence.research_contracts import (
+    Candidate,
+    DraftFinding,
+    Quotation,
+    Requirement,
+)
+from vendor_intelligence.research_sources import LIMITS, Page
+
+PASSAGE_CHARACTERS = 480
+RECENT_TURNS = 3
+VERDICTS = ("met", "unmet", "unknown", "conflicting")
+STOPWORDS = {"the", "a", "an", "of", "to", "and", "or", "for", "in", "on", "is", "are", "with"}
+
+
+def _tool(
+    name: str, description: str, properties: dict[str, Any], required: list[str]
+) -> dict[str, Any]:
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": {
+                "type": "object",
+                "properties": properties,
+                "required": required,
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
+TOOLS = [
+    _tool(
+        "search_web",
+        "Search the vendor's verified official sources. Returns candidate URLs only.",
+        {"queries": {"type": "array", "items": {"type": "string"}, "maxItems": 3}},
+        ["queries"],
+    ),
+    _tool(
+        "fetch_pages",
+        "Load pages into your workspace. Use URLs from search_web or the same website. "
+        "Returns page ids and sizes, not the text; read passages next.",
+        {"urls": {"type": "array", "items": {"type": "string"}, "maxItems": 4}},
+        ["urls"],
+    ),
+    _tool(
+        "find_in_page",
+        "Keyword-search one loaded page. Returns the best matching passages with ids.",
+        {
+            "page_id": {"type": "string"},
+            "queries": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
+        },
+        ["page_id", "queries"],
+    ),
+    _tool(
+        "read_passages",
+        "Read consecutive passages of a loaded page, starting at passage number `start`.",
+        {
+            "page_id": {"type": "string"},
+            "start": {"type": "integer", "minimum": 0},
+            "count": {"type": "integer", "minimum": 1, "maximum": 6},
+        },
+        ["page_id", "start", "count"],
+    ),
+    _tool(
+        "record_finding",
+        "Record or replace your finding for one requirement. Cite only passage ids you "
+        "were shown. met/unmet need at least one passage; conflicting needs passages from "
+        "two different pages that disagree.",
+        {
+            "requirement_id": {"type": "string"},
+            "claim": {"type": "string", "description": "One factual sentence, under 300 chars."},
+            "verdict": {"type": "string", "enum": list(VERDICTS)},
+            "passage_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
+        },
+        ["requirement_id", "claim", "verdict", "passage_ids"],
+    ),
+    _tool(
+        "record_price_plan",
+        "Record one published pricing plan for the cost requirement. Copy numbers exactly "
+        "from passages you were shown; never calculate. The application computes the cost.",
+        {
+            "name": {"type": "string"},
+            "base_price_usd": {"type": "number"},
+            "base_period": {"type": "string", "enum": ["month", "year"]},
+            "per_seat_usd": {"type": "number"},
+            "per_seat_period": {"type": "string", "enum": ["month", "year"]},
+            "seats_included": {"type": "integer"},
+            "included_units": {"type": "number", "description": "Units included per month."},
+            "driver": {
+                "type": "string",
+                "description": "Name of the buyer usage quantity this plan meters.",
+            },
+            "driver_is_lower_bound": {
+                "type": "boolean",
+                "description": "True if the vendor's billable unit counts more than the driver.",
+            },
+            "overage_usd": {"type": "number"},
+            "overage_per_units": {
+                "type": "number",
+                "description": "Units covered by one overage price (for example 100000).",
+            },
+            "max_units": {"type": "number", "description": "Hard monthly limit of the plan."},
+            "custom_quote": {"type": "boolean", "description": "Priced only by contacting sales."},
+            "free_self_hosted": {
+                "type": "boolean",
+                "description": "Free software you run yourself.",
+            },
+            "passage_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
+        },
+        ["name", "passage_ids"],
+    ),
+    _tool(
+        "finish",
+        "End the research. Requirements without a recorded finding become unknown.",
+        {"summary": {"type": "string"}},
+        [],
+    ),
+]
+
+
+@dataclass
+class PassageStore:
+    """Full page text lives only here, in working memory; models see numbered passages."""
+
+    pages: dict[str, Page] = field(default_factory=dict)
+    by_url: dict[str, str] = field(default_factory=dict)
+    seen: set[str] = field(default_factory=set)
+
+    def add(self, page: Page) -> str:
+        # Collapse whitespace runs so no passage is blank; offsets refer to this text.
+        page.text = " ".join(page.text.split())
+        page_id = f"p{len(self.pages) + 1}"
+        self.pages[page_id] = page
+        self.by_url[page.url] = page_id
+        return page_id
+
+    def count(self, page_id: str) -> int:
+        page = self.pages[page_id]
+        return -(-len(page.text) // PASSAGE_CHARACTERS)
+
+    def passage(self, passage_id: str) -> tuple[Page, str, int] | None:
+        match = re.fullmatch(r"(p\d+):(\d+)", passage_id)
+        if not match or match[1] not in self.pages:
+            return None
+        page, index = self.pages[match[1]], int(match[2])
+        offset = index * PASSAGE_CHARACTERS
+        if offset >= len(page.text):
+            return None
+        return page, page.text[offset : offset + PASSAGE_CHARACTERS], offset
+
+    def show(self, page_id: str, index: int) -> dict[str, str]:
+        passage_id = f"{page_id}:{index}"
+        found = self.passage(passage_id)
+        assert found is not None
+        self.seen.add(passage_id)
+        return {"passage_id": passage_id, "text": found[1]}
+
+    def read(self, page_id: str, start: int, count: int) -> list[dict[str, str]]:
+        last = min(self.count(page_id), start + count)
+        return [self.show(page_id, index) for index in range(max(0, start), last)]
+
+    def find(self, page_id: str, queries: list[str], limit: int = 6) -> list[dict[str, str]]:
+        page = self.pages[page_id]
+        phrases = [q.casefold().strip() for q in queries if q.strip()]
+        terms = {
+            word
+            for phrase in phrases
+            for word in re.findall(r"[a-z0-9]+", phrase)
+            if len(word) > 1 and word not in STOPWORDS
+        }
+        scored: list[tuple[int, int]] = []
+        for index in range(self.count(page_id)):
+            start = index * PASSAGE_CHARACTERS
+            text = page.text[start : start + PASSAGE_CHARACTERS].casefold()
+            score = sum(1 for word in terms if word in text)
+            score += 2 * sum(1 for phrase in phrases if phrase in text)
+            if score:
+                scored.append((-score, index))
+        return [self.show(page_id, index) for _, index in sorted(scored)[:limit]]
+
+
+@dataclass
+class Workspace:
+    store: PassageStore = field(default_factory=PassageStore)
+    ledger: dict[str, dict[str, Any]] = field(default_factory=dict)
+    plans: dict[str, PricePlan] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
+    progress: list[str] = field(default_factory=list)
+    turns: list[dict[str, Any]] = field(default_factory=list)
+    limitations: list[str] = field(default_factory=list)
+    known_hosts: set[str] = field(default_factory=set)
+
+
+class AgentState(TypedDict, total=False):
+    candidate: Candidate
+    requirements: list[Requirement]
+    workspace: Workspace
+    steps: int
+    idle: int
+    malformed: int
+    failures: int
+    repeats: int
+    signature: str
+    status: Literal["running", "finished", "stopped"]
+    stop_reason: str
+    retry: bool
+    context: list[str]
+    usage_lines: list[str]
+    drivers: list[str]
+
+
+def as_list(value: Any) -> list[str]:
+    """Models sometimes send one string where a list is expected; never split it into
+    characters."""
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, list):
+        return [str(item) for item in value if str(item).strip()]
+    return []
+
+
+def _host(url: str) -> str | None:
+    try:
+        return urlsplit(url).hostname
+    except ValueError:
+        return None
+
+
+def safe_reason(error: Exception) -> str:
+    """Our own validation messages may be shown; anything else shows only its class."""
+    if isinstance(error, ValueError | TimeoutError):
+        return str(error)[:120] or type(error).__name__
+    return type(error).__name__
+
+
+def render_task(state: AgentState) -> str:
+    """Rebuild the whole working context each step so a request stays small."""
+    ws, candidate = state["workspace"], state["candidate"]
+    lines = [
+        f"STEP {state.get('steps', 0)}",
+        f"Candidate: {candidate.name} (vendor_id {candidate.id}; published by "
+        f"{candidate.vendor}). Suggested search: {candidate.query}",
+        "Requirements to research for this candidate only:",
+    ]
+    for item in state["requirements"]:
+        extra = (
+            f" [buyer context: {item.source_text}]"
+            if item.source_text and item.source_text != item.text
+            else ""
+        )
+        lines.append(f"- {item.id} ({item.kind}): {item.text}{extra}")
+    if state.get("context"):
+        lines.append("Buyer context (background for fit and pricing, NOT requirements):")
+        lines.extend(f"- {note}" for note in state["context"])
+    if state.get("usage_lines"):
+        lines.append("Buyer usage per month, computed by code from the buyer's own numbers:")
+        lines.extend(f"- {note}" for note in state["usage_lines"])
+    loaded = [
+        f"{page_id} {page.url} ({ws.store.count(page_id)} passages)"
+        for page_id, page in ws.store.pages.items()
+    ]
+    lines.append("Pages loaded: " + ("; ".join(loaded) if loaded else "none"))
+    recorded = {
+        rid: f"{rec['verdict']}: {rec['claim']} [{', '.join(rec['passage_ids'])}]"
+        for rid, rec in ws.ledger.items()
+    }
+    lines.append("LEDGER " + json.dumps(recorded, ensure_ascii=False))
+    missing = [item.id for item in state["requirements"] if item.id not in ws.ledger]
+    lines.append("Not yet recorded: " + (", ".join(missing) if missing else "none"))
+    if ws.progress:
+        lines.append("Earlier steps (oldest first):")
+        lines.extend(ws.progress[-40:])
+    lines.append("Call the next tool.")
+    return "\n".join(lines)
+
+
+def build_messages(state: AgentState) -> list[dict[str, Any]]:
+    ws = state["workspace"]
+    messages: list[dict[str, Any]] = [{"role": "user", "content": render_task(state)}]
+    for turn in ws.turns[-RECENT_TURNS:]:
+        messages.append(turn["assistant"])
+        messages.extend(turn["tools"])
+    return messages
+
+
+async def reason(state: AgentState, runtime: Runtime[Any]) -> dict[str, Any]:
+    from vendor_intelligence.model_errors import BAD_REQUEST_ERRORS
+    from vendor_intelligence.research import failure_reason
+
+    ws, candidate = state["workspace"], state["candidate"]
+    steps = state.get("steps", 0)
+    if steps >= LIMITS.agent_max_steps:
+        ws.limitations.append(f"{candidate.name}: research reached its step guard.")
+        return {"status": "stopped", "stop_reason": "step guard"}
+    try:
+        message = await runtime.context.agent_call(build_messages(state), TOOLS)
+    except BAD_REQUEST_ERRORS:
+        # The provider could not parse the model's tool call; let it try again, a few times.
+        malformed = state.get("malformed", 0) + 1
+        ws.progress.append("A previous tool call was malformed; call a tool with valid arguments.")
+        if malformed >= 4:
+            ws.limitations.append(f"{candidate.name}: research stopped (repeated malformed calls).")
+            return {"status": "stopped", "stop_reason": "malformed", "malformed": malformed}
+        return {"malformed": malformed, "steps": steps + 1, "retry": True}
+    except Exception as error:
+        reason_text = failure_reason(error)
+        ws.limitations.append(f"{candidate.name}: research stopped. {reason_text}")
+        return {"status": "stopped", "stop_reason": reason_text}
+    ws.turns.append({"assistant": message, "tools": []})
+    return {"steps": steps + 1, "retry": False}
+
+
+def after_reason(state: AgentState) -> str:
+    if state.get("status") == "stopped":
+        return END
+    return "reason" if state.get("retry") else "act"
+
+
+async def run_tool(
+    name: str, args: dict[str, Any], state: AgentState, runtime: Runtime[Any]
+) -> tuple[dict[str, Any], str]:
+    """Execute one tool. Returns (result for the model, one-line progress note)."""
+    ws, candidate = state["workspace"], state["candidate"]
+    sources = runtime.context.sources
+    store = ws.store
+
+    if name == "search_web":
+        queries = [q[:300] for q in as_list(args.get("queries"))][:3]
+        results: list[dict[str, Any]] = []
+        for query in queries:
+            try:
+                urls = await sources.search(query, candidate.vendor)
+            except Exception as error:
+                results.append({"query": query, "error": safe_reason(error)})
+                continue
+            for url in urls:
+                if host := _host(url):
+                    ws.known_hosts.add(host)
+            results.append(
+                {
+                    "query": query,
+                    "urls": [
+                        {"url": url, "loaded_as": store.by_url.get(url)}
+                        for url in urls
+                    ],
+                }
+            )
+        count = sum(len(r.get("urls", [])) for r in results)
+        return {"results": results}, f"search_web {queries} -> {count} URLs"
+
+    if name == "fetch_pages":
+        urls = as_list(args.get("urls"))[:4]
+        loaded: list[dict[str, Any]] = []
+        notes: list[str] = []
+        for url in urls:
+            if url in store.by_url:
+                loaded.append({"url": url, "page_id": store.by_url[url], "note": "already loaded"})
+                continue
+            if _host(url) not in ws.known_hosts:
+                loaded.append({"url": url, "error": "Only URLs on hosts returned by search_web"})
+                continue
+            try:
+                page = await sources.fetch(url, candidate.vendor)
+            except Exception as error:
+                reason_text = safe_reason(error)
+                ws.limitations.append(f"{candidate.name}: {url} was not used ({reason_text}).")
+                loaded.append({"url": url, "error": reason_text})
+                notes.append(f"failed {url}")
+                continue
+            page_id = store.add(page)
+            store.by_url[url] = page_id
+            if host := _host(page.url):
+                ws.known_hosts.add(host)
+            loaded.append(
+                {
+                    "url": url,
+                    "page_id": page_id,
+                    "passages": store.count(page_id),
+                    "opening": page.text[:160],
+                }
+            )
+            notes.append(f"{page_id}={url}")
+        return {"pages": loaded}, "fetch_pages -> " + ("; ".join(notes) or "nothing new")
+
+    if name in ("find_in_page", "read_passages"):
+        page_id = str(args.get("page_id", ""))
+        if page_id not in store.pages:
+            return {"error": f"Unknown page_id {page_id!r}"}, f"{name} unknown page"
+        if name == "find_in_page":
+            queries = as_list(args.get("queries"))[:3]
+            found = store.find(page_id, queries)
+            ids = ",".join(item["passage_id"] for item in found) or "no matches"
+            return {"passages": found}, f"find_in_page {page_id} {queries} -> {ids}"
+        start, count = int(args.get("start", 0)), min(int(args.get("count", 3)), 6)
+        read = store.read(page_id, start, count)
+        return {"passages": read}, f"read_passages {page_id} from {start} -> {len(read)} passages"
+
+    if name == "record_price_plan":
+        passage_ids = as_list(args.get("passage_ids"))
+        unseen = [p for p in passage_ids if p not in store.seen]
+        if not passage_ids or unseen:
+            return (
+                {"error": "Cite the passages you were shown that state this plan's prices."},
+                "record_price_plan rejected",
+            )
+        try:
+            plan = PricePlan.model_validate({**args, "passage_ids": passage_ids})
+        except ValidationError:
+            return {"error": "Invalid plan: check field types and non-negative numbers."}, (
+                "record_price_plan rejected"
+            )
+        if plan.driver and plan.driver not in state.get("drivers", []):
+            return (
+                {"error": f"driver must be one of {state.get('drivers', [])} or omitted."},
+                "record_price_plan rejected",
+            )
+        ws.plans[plan.name] = plan
+        return {"recorded_plan": plan.name}, f"record_price_plan {plan.name}"
+
+    if name == "record_finding":
+        rid = str(args.get("requirement_id", ""))
+        if rid not in {item.id for item in state["requirements"]}:
+            return {"error": f"Unknown requirement_id {rid!r}"}, "record_finding rejected"
+        passage_ids = as_list(args.get("passage_ids"))
+        unseen = [p for p in passage_ids if p not in store.seen]
+        if unseen:
+            return (
+                {"error": f"You have not been shown passages {unseen}; read them first."},
+                f"record_finding {rid} rejected",
+            )
+        try:
+            draft = DraftFinding(
+                requirement_id=rid,
+                claim=str(args.get("claim", "")),
+                verdict=args.get("verdict", ""),
+                quotes=[Quotation(passage_id=p) for p in passage_ids],
+            )
+        except ValidationError:
+            return (
+                {"error": "Invalid finding: claim 1-350 characters, verdict one of "
+                 f"{list(VERDICTS)}, at most 4 passages."},
+                f"record_finding {rid} rejected",
+            )
+        pages_cited = {pid.split(":")[0] for pid in passage_ids}
+        if draft.verdict in ("met", "unmet") and not passage_ids:
+            return {"error": "met/unmet need at least one cited passage."}, f"{rid} rejected"
+        if draft.verdict == "conflicting" and len(pages_cited) < 2:
+            return (
+                {"error": "conflicting needs passages from two different pages."},
+                f"record_finding {rid} rejected",
+            )
+        ws.ledger[rid] = {
+            "claim": draft.claim,
+            "verdict": draft.verdict,
+            "passage_ids": passage_ids,
+        }
+        return {"recorded": rid}, f"record_finding {rid} {draft.verdict}"
+
+    return {"error": f"Unknown tool {name!r}"}, f"unknown tool {name}"
+
+
+async def act(state: AgentState, runtime: Runtime[Any]) -> dict[str, Any]:
+    ws, candidate = state["workspace"], state["candidate"]
+    writer = get_stream_writer()
+    turn = ws.turns[-1]
+    calls = turn["assistant"].get("tool_calls") or []
+    if not calls:
+        idle = state.get("idle", 0) + 1
+        ws.progress.append("No tool was called. Call a tool, or call finish when done.")
+        if idle >= 2:
+            ws.limitations.append(f"{candidate.name}: the agent stopped without finishing.")
+            return {"status": "stopped", "stop_reason": "idle", "idle": idle}
+        return {"idle": idle}
+    update: dict[str, Any] = {"idle": 0}
+    signature = state.get("signature", "")
+    repeats = state.get("repeats", 0)
+    failures = state.get("failures", 0)
+    for call in calls:
+        name = call["function"]["name"]
+        args: Any = {}
+        result: dict[str, Any]
+        try:
+            args = json.loads(call["function"]["arguments"] or "{}")
+            if not isinstance(args, dict):
+                raise ValueError
+        except ValueError:
+            args = {}
+            result, note = {"error": "Arguments must be a JSON object"}, f"{name} bad arguments"
+        else:
+            if name == "finish":
+                result, note = {"ok": True}, "finish"
+                update["status"] = "finished"
+            else:
+                try:
+                    result, note = await run_tool(name, args, state, runtime)
+                except Exception as error:  # a tool bug must not kill the agent's run
+                    result, note = {"error": safe_reason(error)}, f"{name} failed"
+        current = name + json.dumps(args, sort_keys=True)
+        repeats = repeats + 1 if current == signature else 0
+        signature = current
+        failures = failures + 1 if "error" in result else 0
+        turn["tools"].append(
+            {
+                "role": "tool",
+                "tool_call_id": call["id"],
+                "name": name,
+                "content": json.dumps(result, ensure_ascii=False),
+            }
+        )
+        ws.progress.append(f"{state.get('steps', 0)}. {note}")
+        writer({"type": "stage", "message": f"Researching {candidate.name}: {note}"[:200]})
+    update.update(signature=signature, repeats=repeats, failures=failures)
+    if update.get("status") != "finished":
+        if repeats >= 3:
+            ws.limitations.append(f"{candidate.name}: the agent repeated the same call.")
+            update.update(status="stopped", stop_reason="repeating")
+        elif failures >= 6:
+            ws.limitations.append(f"{candidate.name}: too many consecutive tool errors.")
+            update.update(status="stopped", stop_reason="errors")
+    return update
+
+
+def after_act(state: AgentState) -> str:
+    return END if state.get("status") in ("finished", "stopped") else "reason"
+
+
+def build_researcher_graph(context_schema: type) -> Any:
+    builder = StateGraph(AgentState, context_schema=context_schema)
+    builder.add_node("reason", reason)
+    builder.add_node("act", act)
+    builder.add_edge(START, "reason")
+    builder.add_conditional_edges("reason", after_reason, ["act", "reason", END])
+    builder.add_conditional_edges("act", after_act, ["reason", END])
+    return builder.compile()

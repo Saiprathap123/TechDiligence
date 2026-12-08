@@ -149,9 +149,11 @@ def test_review_state_survives_reload_and_replay_returns_its_original_version(cl
         assert session.scalar(select(Conversation)).intake["phase"] == "completed"
         runs = session.scalars(select(ChatRun)).all()
         research_run = next(item for item in runs if item.report)
-        assert len(research_run.steps) == 14
+        # 15 routed calls (plan, 2 x 5 agent steps, 2 verify, synthesize, check), each
+        # recorded as started + completed.
+        assert len(research_run.steps) == 30
         assert all(
-            item["selected_provider"] == "groq"
+            item["selected_provider"] == "synthetic"
             for item in research_run.steps
             if item["status"] == "started"
         )
@@ -199,7 +201,7 @@ def test_signed_in_chat_is_automatic_owned_and_idempotent(clients, database):
         assert session.scalar(select(func.count()).select_from(Conversation)) == 1
         runs = session.scalars(select(ChatRun)).all()
         assert len(runs) == 1
-        assert runs[0].routing["selected_provider"] == "groq"
+        assert runs[0].routing["selected_provider"] == "synthetic"
         assert runs[0].usage["output_tokens"] == 6
         assert session.scalar(select(func.count()).select_from(ChatActivity)) == 2
 
@@ -353,7 +355,7 @@ def test_chat_tables_have_no_browser_grants_and_migration_is_additive(database):
     assert tables <= set(inspect(database).get_table_names())
 
 
-def test_turn_limit_and_active_run_are_enforced_before_another_call(clients, database):
+def test_active_run_is_enforced_and_turns_are_uncapped(clients, database):
     from test_persistence import OWNER
 
     from vendor_intelligence.chat_contracts import ChatRequest
@@ -378,9 +380,10 @@ def test_turn_limit_and_active_run_are_enforced_before_another_call(clients, dat
             {},
         )
         store.finish(OWNER, turn.run_id, "completed", "What budget?", {}, 1, None)
-    assert clients[0].post("/api/v1/chat/stream", json=payload).status_code == 429
+    # There is no turn cap: a twenty-first turn is accepted.
+    assert clients[0].post("/api/v1/chat/stream", json=payload).status_code == 200
     with Session(database) as session:
-        assert session.scalar(select(func.count()).select_from(ChatRun)) == 20
+        assert session.scalar(select(func.count()).select_from(ChatRun)) == 21
 
 
 def test_existing_ten_turn_conversation_can_finish_with_an_owned_recap(clients, database):
@@ -431,7 +434,7 @@ def test_existing_ten_turn_conversation_can_finish_with_an_owned_recap(clients, 
             select(ChatRun).where(ChatRun.user_input == "A five-minute alert delay is acceptable")
         )
         assert run.status == "completed"
-        assert run.routing["selected_provider"] == "groq"
+        assert run.routing["selected_provider"] == "synthetic"
         assert run.routing["selected_model"] == "synthetic-model"
         assert run.usage["output_tokens"] == 15
         assert run.response_state["phase"] == "awaiting_confirmation"
