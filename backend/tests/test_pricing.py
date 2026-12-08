@@ -1,0 +1,143 @@
+import pytest
+
+from vendor_intelligence.pricing import (
+    Factor,
+    PricePlan,
+    Quantity,
+    UsageScenario,
+    budget_verdict,
+    estimate,
+    monthly_quantities,
+)
+
+
+def scenario(**changes):
+    base = {
+        "quantities": [
+            Quantity(
+                name="traces",
+                description="Traces produced",
+                factors=[
+                    Factor(value=5000, per="day", quote="5,000 bookings per day"),
+                    Factor(value=10, per="none", quote="10 traces per booking"),
+                ],
+            )
+        ],
+        "seats": 5,
+        "budget_cap_usd_per_month": 150.0,
+        "budget_requirement_id": "r5",
+    }
+    return UsageScenario(**{**base, **changes})
+
+
+def test_buyer_numbers_are_converted_to_monthly_quantities_by_code():
+    quantities, notes = monthly_quantities(scenario())
+    assert quantities["traces"] == 1_500_000
+    assert "5,000 per day" in notes["traces"] and "1,500,000" in notes["traces"]
+
+
+def test_two_period_factors_are_rejected_instead_of_double_converting():
+    bad = scenario(
+        quantities=[
+            Quantity(
+                name="x",
+                description="x",
+                factors=[
+                    Factor(value=5, per="day", quote="a"),
+                    Factor(value=2, per="month", quote="b"),
+                ],
+            )
+        ]
+    )
+    assert monthly_quantities(bad)[0] == {}
+
+
+def test_usage_plan_with_included_units_and_overage_is_computed_exactly():
+    plan = PricePlan(
+        name="Core",
+        base_price_usd=29,
+        included_units=100_000,
+        driver="traces",
+        overage_usd=8,
+        overage_per_units=100_000,
+    )
+    result = estimate(plan, scenario(), "v1", ["v1-e1"])
+    # 1,500,000 traces - 100,000 included = 1,400,000 extra = 14 blocks of 8 dollars.
+    assert result.monthly_usd == pytest.approx(29 + 14 * 8)
+    assert result.status == "computed" and not result.is_lower_bound
+    assert result.fits_budget == "yes"
+    assert any("1,400,000" in item for item in result.assumptions)
+
+
+def test_a_lower_bound_that_already_exceeds_the_cap_is_a_definite_no():
+    plan = PricePlan(
+        name="Core",
+        base_price_usd=29,
+        included_units=100_000,
+        driver="traces",
+        driver_is_lower_bound=True,  # the vendor's billable unit also counts observations
+        overage_usd=8,
+        overage_per_units=10_000,
+    )
+    result = estimate(plan, scenario(), "v1", [])
+    assert result.is_lower_bound and result.monthly_usd > 150
+    assert result.fits_budget == "no"
+
+
+def test_a_lower_bound_under_the_cap_stays_unknown():
+    plan = PricePlan(name="Starter", base_price_usd=10, driver="traces",
+                     driver_is_lower_bound=True, overage_usd=1, overage_per_units=1_000_000,
+                     included_units=1_000_000)
+    result = estimate(plan, scenario(), "v1", [])
+    assert result.fits_budget == "unknown"
+
+
+def test_per_seat_annual_and_yearly_base_are_normalised_to_months():
+    plan = PricePlan(
+        name="Team", base_price_usd=120, base_period="year",
+        per_seat_usd=24, per_seat_period="year", seats_included=1,
+    )
+    result = estimate(plan, scenario(), "v1", [])
+    assert result.monthly_usd == pytest.approx(10 + 4 * 2)  # 120/12 + (5-1) seats * 24/12
+
+
+def test_missing_inputs_are_reported_not_guessed():
+    metered = PricePlan(
+        name="Usage", driver="requests_per_second", overage_usd=1, overage_per_units=1
+    )
+    result = estimate(metered, scenario(), "v1", [])
+    assert result.status == "needs_input" and result.monthly_usd is None
+    assert result.fits_budget == "unknown"
+    seats = PricePlan(name="Seats", per_seat_usd=10)
+    assert estimate(seats, scenario(seats=None), "v1", []).status == "needs_input"
+
+
+def test_custom_quote_and_self_hosting_are_never_priced_as_zero_cost():
+    quote = estimate(PricePlan(name="Enterprise", custom_quote=True), scenario(), "v1", [])
+    assert quote.status == "custom_quote"
+    free = estimate(PricePlan(name="Self-host", free_self_hosted=True), scenario(), "v1", [])
+    assert free.monthly_usd == 0 and free.is_lower_bound and free.fits_budget == "unknown"
+    assert any("hosting" in item.lower() for item in free.assumptions)
+
+
+def test_plan_limit_is_enforced():
+    plan = PricePlan(name="Hobby", base_price_usd=0, driver="traces", max_units=50_000)
+    assert estimate(plan, scenario(), "v1", []).status == "over_plan_limit"
+
+
+def test_budget_verdicts_are_conservative():
+    core = estimate(
+        PricePlan(name="Core", base_price_usd=29, included_units=100_000, driver="traces",
+                  overage_usd=8, overage_per_units=100_000),
+        scenario(), "v1", [],
+    )
+    verdict, claim = budget_verdict([core], 150.0)
+    assert verdict == "met" and "$141" in claim
+
+    over = estimate(PricePlan(name="Pro", base_price_usd=400), scenario(), "v1", [])
+    over2 = estimate(PricePlan(name="Max", base_price_usd=900), scenario(), "v1", [])
+    assert budget_verdict([over], 150.0)[0] == "unknown"  # one plan is not proof of coverage
+    assert budget_verdict([over, over2], 150.0)[0] == "unmet"
+    free = estimate(PricePlan(name="Self-host", free_self_hosted=True), scenario(), "v1", [])
+    assert budget_verdict([over, over2, free], 150.0)[0] == "unknown"  # hosting cost unpriced
+    assert budget_verdict([], 150.0) is None and budget_verdict([over], None) is None

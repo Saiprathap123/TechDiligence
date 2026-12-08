@@ -53,7 +53,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
     const text = input.trim();
     const controller = new AbortController();
     active.current = controller;
-    const deadline = setTimeout(() => controller.abort("timeout"), 260000);
+    const deadline = setTimeout(() => controller.abort("timeout"), 3_700_000);
     const previous = completeHistory.current;
     let answer = "";
     let completed = false;
@@ -140,7 +140,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
     <form className="composer" onSubmit={send}>
       <label htmlFor="message">Message</label>
       <textarea id="message" ref={composer} value={input} onChange={event => setInput(event.target.value)}
-        maxLength={6000} rows={4} required disabled={busy || loading}
+        rows={4} required disabled={busy || loading}
         placeholder="Tell us about your requirements and constraints…" aria-describedby="chat-privacy" />
       <div className="composer-actions">
         <span id="chat-privacy" className="help">{signedIn ? "History is saved automatically to your account." : "Temporary guest chat. No saved history."} Review the agent’s understanding before an assessment. Do not share secrets.</span>

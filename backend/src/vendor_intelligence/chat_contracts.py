@@ -3,11 +3,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-MAX_TURNS = 20
-
-MessageText = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=6000)
-]
+# Message, history and turn counts are intentionally unbounded here; the provider's own
+# context window is the only limit on how much a user may write.
+MessageText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class ChatMessage(BaseModel):
@@ -21,13 +19,11 @@ class ChatRequest(BaseModel):
     request_id: UUID
     conversation_id: UUID | None = None
     message: MessageText
-    history: list[ChatMessage] = Field(default_factory=list, max_length=2 * (MAX_TURNS - 1))
+    history: list[ChatMessage] = Field(default_factory=list)
     state_token: str | None = Field(default=None, max_length=32768)
 
     @model_validator(mode="after")
-    def bounded_context(self) -> Self:
-        if len(self.message) + sum(len(item.content) for item in self.history) > 24000:
-            raise ValueError("Conversation context is too large")
+    def complete_turns(self) -> Self:
         if (
             any(
                 item.role != ("user" if i % 2 == 0 else "assistant")

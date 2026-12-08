@@ -3,7 +3,7 @@
   "requirements": [
     {"text": "Compare CedarSignals and MapleTelemetry. Must support self-hosting.", "kind": "constraint"},
     {"text": "Must retain exactly 30 days of telemetry in the Starter edition.", "kind": "constraint"},
-    {"text": "Target total operating budget below $50 per month; hosting is unspecified.", "kind": "context"}
+    {"text": "Target total operating budget below $50 per month; hosting is unspecified.", "kind": "preference"}
   ],
   "pages": {
     "CedarSignals": [

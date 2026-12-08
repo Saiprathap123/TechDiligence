@@ -32,7 +32,7 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
           const part = await reader.read();
           if (part.done) break;
           size += part.value.byteLength;
-          if (size > 128 * 1024) {
+          if (size > 4 * 1024 * 1024) {
             await reader.cancel();
             return json({ detail: "Request too large" }, headers, 413);
           }
@@ -63,7 +63,7 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
     target.search = query.toString();
     const upstream = await fetch(target, {
       method: request.method, headers: upstreamHeaders, body, cache: "no-store", redirect: "error",
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(250000)]),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(3_650_000)]),
     });
     if (!upstream.ok) {
       const status = [401, 404, 409, 422, 429].includes(upstream.status) ? upstream.status : 503;

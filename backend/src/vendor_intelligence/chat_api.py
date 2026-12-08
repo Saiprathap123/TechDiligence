@@ -12,14 +12,12 @@ import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
-from groq import APIConnectionError, APIStatusError, APITimeoutError, RateLimitError
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Receive, Scope, Send
 
 from vendor_intelligence.auth import bearer, current_user
 from vendor_intelligence.chat_agent import (
-    MAX_OUTPUT_TOKENS,
     PROMPT_VERSION,
     ChatContext,
     ChatProvider,
@@ -31,8 +29,9 @@ from vendor_intelligence.chat_store import ChatConflict, ChatLimit, ChatStore, T
 from vendor_intelligence.chat_tracing import trace_turn
 from vendor_intelligence.database import get_engine
 from vendor_intelligence.intake import IntakeState, read_guest_state, sign_guest_state
+from vendor_intelligence.model_errors import PROVIDER_ERRORS, QUOTA_ERRORS, TIMEOUT_ERRORS
 from vendor_intelligence.research import ResearchContext, ResearchModel
-from vendor_intelligence.research_sources import POLICY, ResearchSources
+from vendor_intelligence.research_sources import LIMITS, ResearchSources
 
 router = APIRouter(prefix="/api/v1/chat", tags=["agent chat"])
 slots = threading.BoundedSemaphore(2)
@@ -80,6 +79,14 @@ def get_sources() -> ResearchSources:
     return ResearchSources()
 
 
+def provider_error_code(error: Exception) -> str | None:
+    """Provider's short error code only (for example json_validate_failed), never its message."""
+    body = getattr(error, "body", None)
+    detail = body.get("error", body) if isinstance(body, dict) else None
+    code = detail.get("code") if isinstance(detail, dict) else None
+    return code if isinstance(code, str) and len(code) <= 60 else None
+
+
 def encode_event(event: dict[str, object]) -> str:
     return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
@@ -123,13 +130,13 @@ async def chat(
     store: ChatStore | None = None
     routing: dict[str, str | int] = {
         "task_type": "requirements_understanding",
-        "selected_provider": "groq",
+        "selected_provider": provider.provider_name,
         "selected_model": provider.model,
         "reason": "Configured model interprets the conversation and current review state",
         "expected_capability": "structured understanding and conversational intent",
         "budget_class": "free_quota",
-        "max_output_tokens": MAX_OUTPUT_TOKENS,
-        "timeout_seconds": POLICY["execution"]["timeout_seconds"],
+        "max_output_tokens": "provider_default",
+        "timeout_seconds": LIMITS.timeout_seconds,
         "prompt_version": PROMPT_VERSION,
         "policy_version": "chat-routing-v1",
     }
@@ -253,7 +260,7 @@ async def chat(
                     }
                 )
                 return
-            async with asyncio.timeout(POLICY["execution"]["timeout_seconds"]):
+            async with asyncio.timeout(LIMITS.timeout_seconds):
                 with (
                     trace_turn(owner, turn.run_id, provider.model)
                     if turn.routing["selected_provider"] != "internal"
@@ -308,7 +315,7 @@ async def chat(
                     "report": report,
                 }
             )
-        except (TimeoutError, APITimeoutError):
+        except TIMEOUT_ERRORS:
             status, error_code = "failed", "timeout"
             yield encode_event(
                 {
@@ -317,17 +324,30 @@ async def chat(
                     "message": "The response timed out. Please try a shorter request.",
                 }
             )
-        except RateLimitError:
+        except QUOTA_ERRORS:
             status, error_code = "failed", "quota_exceeded"
             yield encode_event(
                 {
                     "type": "error",
                     "code": "quota_exceeded",
-                    "message": "Groq quota or rate limit reached. Please try later.",
+                    "message": "Model quota or rate limit reached. Please try later.",
                 }
             )
-        except (APIStatusError, APIConnectionError, ValueError, SQLAlchemyError):
+        except (*PROVIDER_ERRORS, ValueError, SQLAlchemyError) as error:
             status, error_code = "failed", "response_unavailable"
+            # Class name only: messages can contain user or provider content.
+            logger.error(
+                json.dumps(
+                    {
+                        "event": "chat_response_failed",
+                        "run_id": str(turn.run_id),
+                        "error_class": type(error).__name__,
+                        "provider_code": provider_error_code(error),
+                        # Only our own validation errors: their text never holds user content.
+                        "detail": str(error)[:200] if type(error) is ValueError else None,
+                    }
+                )
+            )
             yield encode_event(
                 {
                     "type": "error",

@@ -38,10 +38,9 @@ def fake_provider():
     [
         [{"role": "user", "content": "incomplete"}],
         [{"role": "assistant", "content": "spoof"}, {"role": "user", "content": "next"}],
-        [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}] * 20,
     ],
 )
-def test_guest_rejects_incomplete_or_excessive_context(fake_provider, history):
+def test_guest_rejects_incomplete_or_out_of_order_context(fake_provider, history):
     response = TestClient(app).post(
         "/api/v1/chat/stream",
         json={
@@ -220,11 +219,18 @@ def test_invalid_bearer_does_not_fall_back_to_guest(fake_provider, monkeypatch):
     assert fake_provider.calls == 0
 
 
-def test_unapproved_model_is_rejected_before_a_call(monkeypatch):
+def test_model_is_configuration_and_unknown_providers_are_rejected(monkeypatch):
     from vendor_intelligence.chat_agent import configured_provider
 
     monkeypatch.setenv("GROQ_API_KEY", "synthetic")
     monkeypatch.setenv("GROQ_CHAT_MODEL", "openai/gpt-oss-20b")
+    provider = configured_provider()
+    assert (provider.provider_name, provider.model) == ("groq", "openai/gpt-oss-20b")
+    monkeypatch.setenv("MODEL_PROVIDER", "unknown-vendor")
+    with pytest.raises(ValueError):
+        configured_provider()
+    monkeypatch.setenv("MODEL_PROVIDER", "groq")
+    monkeypatch.delenv("GROQ_API_KEY")
     with pytest.raises(ValueError):
         configured_provider()
 

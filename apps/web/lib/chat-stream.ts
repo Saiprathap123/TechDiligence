@@ -13,6 +13,12 @@ export type EvidenceReport = {
     verification_status: string; verifier_reason: string; confidence: string }[];
   recommendation: { preferred_vendor_id: string | null; rationale: string; finding_refs: string[] };
   limitations: string[];
+  context?: string[];
+  budget_cap_usd?: number | null;
+  cost_estimates?: { vendor_id: string; plan: string;
+    status: "computed" | "needs_input" | "custom_quote" | "over_plan_limit";
+    monthly_usd: number | null; is_lower_bound: boolean; fits_budget: "yes" | "no" | "unknown";
+    assumptions: string[]; evidence_ids: string[] }[];
 };
 export type ChatEvent = { type: "started"; run_id: string; conversation_id: string | null } |
   { type: "stage"; message: string } | { type: "delta"; text: string } |
