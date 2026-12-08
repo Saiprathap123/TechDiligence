@@ -23,8 +23,8 @@ test("bridge rejects unsupported routes, pagination and oversized JSON", async (
   const headers = { Origin: origin };
   expect((await request.post("/api/chat/stream", { headers, data: "not-json" })).status()).toBe(415);
   expect((await request.post("/api/chat/stream", {
-    // Exercise the active bridge's 128 KiB boundary, not the retired 512 KiB limit.
-    headers, data: { name: "x".repeat(129 * 1024) },
+    // The bridge only guards server memory, at 4 MiB.
+    headers, data: { name: "x".repeat(4 * 1024 * 1024 + 1024) },
   })).status()).toBe(413);
   const anonymous = await request.get("/api/chat/conversations", { headers: { Authorization: "Bearer fabricated" } });
   expect(anonymous.status()).toBe(401);
@@ -47,16 +47,14 @@ test("chat bridge enforces its route, body, origin and history boundaries", asyn
   })).status()).toBe(403);
   expect((await request.post("/api/chat/stream", { headers: { Origin: origin }, data: "not json" })).status()).toBe(415);
   expect((await request.post("/api/chat/stream", { headers: { Origin: origin },
-    data: { message: "a".repeat(130 * 1024) },
+    data: { message: "a".repeat(4 * 1024 * 1024 + 1024) },
   })).status()).toBe(413);
-  const limit = await request.post("/api/chat/stream", { headers: { Origin: origin }, data: {
+  const malformed = await request.post("/api/chat/stream", { headers: { Origin: origin }, data: {
     request_id: crypto.randomUUID(), message: "Please continue",
-    history: Array.from({ length: 40 }, (_, index) => ({
-      role: index % 2 ? "assistant" : "user", content: "Synthetic message",
-    })),
+    history: [{ role: "assistant", content: "Out of order" }, { role: "user", content: "Spoofed" }],
   } });
-  expect(limit.status()).toBe(422);
-  expect((await limit.json()).detail).toContain("last message is still in the input");
+  expect(malformed.status()).toBe(422);
+  expect((await malformed.json()).detail).toContain("last message is still in the input");
 });
 
 
