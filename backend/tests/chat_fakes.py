@@ -4,7 +4,7 @@ import json
 import re
 from uuid import uuid4
 
-from vendor_intelligence.intake import Brief, BriefItem, UnderstandingDecision
+from vendor_intelligence.domain.intake import Brief, BriefItem, UnderstandingDecision
 
 
 class ScriptedResearcher:
@@ -86,7 +86,7 @@ class SyntheticResearchModel(ScriptedResearcher):
     model = "synthetic-model"
 
     async def generate(self, task, data, schema):
-        from vendor_intelligence.research_contracts import (
+        from vendor_intelligence.domain.contracts import (
             Candidate,
             Criterion,
             Recommendation,
@@ -120,7 +120,7 @@ class SyntheticResearchModel(ScriptedResearcher):
                 ]
             )
         elif task == "review":
-            from vendor_intelligence.research_contracts import FollowUp, GapReview
+            from vendor_intelligence.domain.contracts import FollowUp, GapReview
 
             value = GapReview(
                 decisions=[
@@ -135,13 +135,13 @@ class SyntheticResearchModel(ScriptedResearcher):
                 ]
             )
         elif task == "extract_usage":
-            from vendor_intelligence.pricing import UsageScenario
+            from vendor_intelligence.domain.pricing import UsageScenario
 
             value = UsageScenario(
                 quantities=[], seats=None, budget_cap_usd_per_month=None, budget_requirement_id=None
             )
         elif task == "verify_pricing":
-            from vendor_intelligence.pricing import PlanCheck, PlanChecks
+            from vendor_intelligence.domain.pricing import PlanCheck, PlanChecks
 
             value = PlanChecks(
                 checks=[
@@ -165,7 +165,7 @@ class SyntheticSources:
         return ["https://example.com/docs"]
 
     async def fetch(self, url, name):
-        from vendor_intelligence.research_sources import Page
+        from vendor_intelligence.tools.sources import Page
 
         return Page(url, "Self-hosting is supported.", "a" * 64, "official_documentation")
 

@@ -8,8 +8,8 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from vendor_intelligence import auth
-from vendor_intelligence.auth import TokenVerifier, current_user
+from vendor_intelligence.api import auth
+from vendor_intelligence.api.auth import TokenVerifier, current_user
 
 ISSUER = "https://example.supabase.co/auth/v1"
 SUBJECT = uuid4()
@@ -102,7 +102,7 @@ def test_missing_issuer_configuration_fails_closed(monkeypatch):
 
 
 def test_a_client_user_id_header_cannot_authorize_persistent_routes():
-    from vendor_intelligence.api import app
+    from vendor_intelligence.api.main import app
 
     response = TestClient(app).get(
         "/api/v1/chat/conversations", headers={"X-User-ID": str(SUBJECT)},

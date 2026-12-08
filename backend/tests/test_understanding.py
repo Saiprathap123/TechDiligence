@@ -2,8 +2,8 @@ from uuid import uuid4
 
 import pytest
 
-from vendor_intelligence.chat_contracts import ChatMessage
-from vendor_intelligence.intake import (
+from vendor_intelligence.domain.chat_contracts import ChatMessage
+from vendor_intelligence.domain.intake import (
     Brief,
     IntakeState,
     UnderstandingDecision,

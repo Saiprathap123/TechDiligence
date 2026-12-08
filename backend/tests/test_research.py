@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from vendor_intelligence.research_contracts import (
+from vendor_intelligence.domain.contracts import (
     Evidence,
     Finding,
     Requirement,

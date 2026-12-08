@@ -18,14 +18,14 @@ from langgraph.managed.is_last_step import RemainingSteps
 from langgraph.runtime import Runtime
 from pydantic import ValidationError
 
-from vendor_intelligence.pricing import PricePlan
-from vendor_intelligence.research_contracts import (
+from vendor_intelligence.domain.contracts import (
     Candidate,
     DraftFinding,
     Quotation,
     Requirement,
 )
-from vendor_intelligence.research_sources import LIMITS, Page
+from vendor_intelligence.domain.pricing import PricePlan
+from vendor_intelligence.tools.sources import LIMITS, Page
 
 PASSAGE_CHARACTERS = 480
 RECENT_TURNS = 3
@@ -321,8 +321,8 @@ def build_messages(state: AgentState) -> list[dict[str, Any]]:
 
 
 async def reason(state: AgentState, runtime: Runtime[Any]) -> dict[str, Any]:
-    from vendor_intelligence.model_errors import BAD_REQUEST_ERRORS
-    from vendor_intelligence.research import failure_reason
+    from vendor_intelligence.graph.workflow import failure_reason
+    from vendor_intelligence.providers.errors import BAD_REQUEST_ERRORS
 
     ws, candidate = state["workspace"], state["candidate"]
     steps = state.get("steps", 0)

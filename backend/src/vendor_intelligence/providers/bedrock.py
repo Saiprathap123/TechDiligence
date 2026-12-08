@@ -13,9 +13,9 @@ from typing import Any, TypeVar, cast
 from anthropic import AsyncAnthropicBedrock
 from pydantic import BaseModel
 
-from vendor_intelligence.chat_contracts import ChatMessage
-from vendor_intelligence.intake import DecisionEnvelope, IntakeState, UnderstandingDecision
-from vendor_intelligence.model_errors import ModelRefusal
+from vendor_intelligence.domain.chat_contracts import ChatMessage
+from vendor_intelligence.domain.intake import DecisionEnvelope, IntakeState, UnderstandingDecision
+from vendor_intelligence.providers.errors import ModelRefusal
 
 T = TypeVar("T", bound=BaseModel)
 AGENT_MAX_TOKENS = 8000
@@ -151,7 +151,7 @@ class BedrockProvider:
         data: dict[str, Any],
         schema: type[T],
     ) -> tuple[T, dict[str, int]]:
-        from vendor_intelligence.research import PROMPTS
+        from vendor_intelligence.graph.workflow import PROMPTS
 
         return await self._structured(PROMPTS[task], json.dumps(data, ensure_ascii=False), schema)
 
@@ -160,7 +160,7 @@ class BedrockProvider:
         messages: list[ChatMessage],
         state: IntakeState | None,
     ) -> tuple[UnderstandingDecision, dict[str, int]]:
-        from vendor_intelligence.chat_agent import SYSTEM_PROMPT
+        from vendor_intelligence.agents.chat import SYSTEM_PROMPT
 
         data = {
             "current_brief": state.model_dump(mode="json") if state else None,

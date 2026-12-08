@@ -16,22 +16,12 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, Send, TimeoutPolicy
 from pydantic import BaseModel, ValidationError
 
-from vendor_intelligence.intake import IntakeState
-from vendor_intelligence.model_errors import (
-    BAD_REQUEST_ERRORS,
-    QUOTA_ERRORS,
-    TIMEOUT_ERRORS,
-    ModelRefusal,
+from vendor_intelligence.agents.researcher import (
+    Workspace,
+    agent_config,
+    build_researcher_graph,
 )
-from vendor_intelligence.pricing import (
-    PlanChecks,
-    PricePlan,
-    UsageScenario,
-    budget_verdict,
-    estimate,
-    monthly_quantities,
-)
-from vendor_intelligence.research_contracts import (
+from vendor_intelligence.domain.contracts import (
     Candidate,
     CostEstimate,
     Evidence,
@@ -47,12 +37,22 @@ from vendor_intelligence.research_contracts import (
     check_finding,
     complete_matrix,
 )
-from vendor_intelligence.research_sources import LIMITS, Page, ResearchSources
-from vendor_intelligence.researcher_agent import (
-    Workspace,
-    agent_config,
-    build_researcher_graph,
+from vendor_intelligence.domain.intake import IntakeState
+from vendor_intelligence.domain.pricing import (
+    PlanChecks,
+    PricePlan,
+    UsageScenario,
+    budget_verdict,
+    estimate,
+    monthly_quantities,
 )
+from vendor_intelligence.providers.errors import (
+    BAD_REQUEST_ERRORS,
+    QUOTA_ERRORS,
+    TIMEOUT_ERRORS,
+    ModelRefusal,
+)
+from vendor_intelligence.tools.sources import LIMITS, Page, ResearchSources
 
 T = TypeVar("T", bound=BaseModel)
 PROMPT_VERSION = "evidence-research-v5"
@@ -275,7 +275,7 @@ class ResearchContext:
         invoke: Callable[[], Awaitable[tuple[Any, dict[str, int]]]],
     ) -> Any:
         """Record the routing decision before the call; trace, meter and classify failures."""
-        from vendor_intelligence.chat_tracing import trace_step
+        from vendor_intelligence.observability.tracing import trace_step
 
         if self.quota_exhausted:
             raise ValueError("Free model quota exhausted")

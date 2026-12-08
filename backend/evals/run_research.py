@@ -7,16 +7,21 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from vendor_intelligence.chat_agent import configured_provider
-from vendor_intelligence.intake import Brief, BriefItem, IntakeState
-from vendor_intelligence.research import PROMPT_VERSION, PROMPTS, ResearchContext, research_graph
-from vendor_intelligence.research_contracts import (
+from vendor_intelligence.agents.chat import configured_provider
+from vendor_intelligence.domain.contracts import (
     Recommendation,
     ResearchPlan,
     SynthesisCheck,
     Verifications,
 )
-from vendor_intelligence.research_sources import Page
+from vendor_intelligence.domain.intake import Brief, BriefItem, IntakeState
+from vendor_intelligence.graph.workflow import (
+    PROMPT_VERSION,
+    PROMPTS,
+    ResearchContext,
+    research_graph,
+)
+from vendor_intelligence.tools.sources import Page
 
 
 async def evaluate(corpus: bytes) -> dict[str, object]:

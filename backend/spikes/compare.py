@@ -7,17 +7,17 @@ from typing import Any
 
 from create_agent_researcher import run_spike
 
-from vendor_intelligence.chat_agent import configured_provider
-from vendor_intelligence.pricing import Quantity, UsageScenario, Factor, monthly_quantities
-from vendor_intelligence.research import (
+from vendor_intelligence.agents.chat import configured_provider
+from vendor_intelligence.domain.pricing import Quantity, UsageScenario, Factor, monthly_quantities
+from vendor_intelligence.graph.workflow import (
     ResearchContext,
     assemble_bundle,
     researcher_graph,
     surrounding_text,
 )
-from vendor_intelligence.research_contracts import Candidate, Requirement, Verifications
-from vendor_intelligence.research_sources import ResearchSources
-from vendor_intelligence.researcher_agent import Workspace
+from vendor_intelligence.domain.contracts import Candidate, Requirement, Verifications
+from vendor_intelligence.tools.sources import ResearchSources
+from vendor_intelligence.agents.researcher import Workspace
 
 LANGFUSE_REQS = [
     Requirement(id="r1", kind="constraint", text="Capture full traces of each agent run, including every model call and tool call."),

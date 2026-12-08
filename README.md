@@ -25,7 +25,7 @@ From `backend/`:
 ```powershell
 uv sync --locked
 uv run --env-file ../.env alembic upgrade head
-uv run --env-file ../.env uvicorn vendor_intelligence.api:app --host 127.0.0.1 --port 8000
+uv run --env-file ../.env uvicorn vendor_intelligence.api.main:app --host 127.0.0.1 --port 8000
 ```
 
 In a second terminal, from `apps/web/`:

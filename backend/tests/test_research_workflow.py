@@ -3,9 +3,7 @@ from uuid import uuid4
 
 from chat_fakes import ScriptedResearcher
 
-from vendor_intelligence.intake import Brief, BriefItem, IntakeState
-from vendor_intelligence.research import ResearchContext, research_graph
-from vendor_intelligence.research_contracts import (
+from vendor_intelligence.domain.contracts import (
     Candidate,
     Criterion,
     Recommendation,
@@ -15,7 +13,9 @@ from vendor_intelligence.research_contracts import (
     Verification,
     Verifications,
 )
-from vendor_intelligence.research_sources import Page
+from vendor_intelligence.domain.intake import Brief, BriefItem, IntakeState
+from vendor_intelligence.graph.workflow import ResearchContext, research_graph
+from vendor_intelligence.tools.sources import Page
 
 
 class Model(ScriptedResearcher):
@@ -51,7 +51,7 @@ class Model(ScriptedResearcher):
                 ]
             )
         elif task == "review":
-            from vendor_intelligence.research_contracts import FollowUp, GapReview
+            from vendor_intelligence.domain.contracts import FollowUp, GapReview
 
             value = GapReview(
                 decisions=[
@@ -66,13 +66,13 @@ class Model(ScriptedResearcher):
                 ]
             )
         elif task == "extract_usage":
-            from vendor_intelligence.pricing import UsageScenario
+            from vendor_intelligence.domain.pricing import UsageScenario
 
             value = UsageScenario(
                 quantities=[], seats=None, budget_cap_usd_per_month=None, budget_requirement_id=None
             )
         elif task == "verify_pricing":
-            from vendor_intelligence.pricing import PlanCheck, PlanChecks
+            from vendor_intelligence.domain.pricing import PlanCheck, PlanChecks
 
             value = PlanChecks(
                 checks=[
@@ -208,7 +208,7 @@ def test_verification_failure_explains_quota_and_remains_incomplete():
 def test_cancelling_before_admission_does_not_reserve_future_capacity(monkeypatch):
     import pytest
 
-    from vendor_intelligence import chat_agent
+    from vendor_intelligence.agents import chat as chat_agent
 
     monkeypatch.setenv("GROQ_MIN_CALL_INTERVAL_SECONDS", "15")
     monkeypatch.setattr(chat_agent, "_next_model_call", 115.0)
@@ -228,7 +228,7 @@ def test_cancelling_before_admission_does_not_reserve_future_capacity(monkeypatc
 
 
 def test_provider_token_headers_delay_admission_until_capacity_recovers(monkeypatch):
-    from vendor_intelligence import chat_agent
+    from vendor_intelligence.agents import chat as chat_agent
 
     monkeypatch.setattr(chat_agent.time, "monotonic", lambda: 100.0)
     monkeypatch.setattr(chat_agent, "_next_model_call", 115.0)
@@ -245,7 +245,7 @@ def test_provider_token_headers_delay_admission_until_capacity_recovers(monkeypa
 def test_admitted_model_exception_releases_provider_slot(monkeypatch):
     import pytest
 
-    from vendor_intelligence import chat_agent
+    from vendor_intelligence.agents import chat as chat_agent
 
     monkeypatch.setattr(chat_agent, "_next_model_call", 0.0)
     monkeypatch.setattr(chat_agent, "_model_inflight", False)
@@ -441,7 +441,7 @@ def test_a_paraphrased_criterion_falls_back_to_the_full_requirement_instead_of_a
 
 
 def test_duplicate_candidates_and_missing_criteria_are_repaired_not_fatal():
-    from vendor_intelligence.research_contracts import Candidate, Criterion, ResearchPlan
+    from vendor_intelligence.domain.contracts import Candidate, Criterion, ResearchPlan
 
     class Sloppy(Model):
         async def generate(self, task, data, schema):
@@ -595,7 +595,7 @@ def test_identity_uses_the_vendor_company_and_a_disclosure_does_not_mark_researc
 
 
 def usage_scenario(**changes):
-    from vendor_intelligence.pricing import Factor, Quantity, UsageScenario
+    from vendor_intelligence.domain.pricing import Factor, Quantity, UsageScenario
 
     base = {
         "quantities": [
@@ -672,7 +672,7 @@ def test_a_price_plan_the_verifier_rejects_is_not_used():
             if task == "extract_usage":
                 return usage_scenario(quantities=[]), {}
             if task == "verify_pricing":
-                from vendor_intelligence.pricing import PlanCheck, PlanChecks
+                from vendor_intelligence.domain.pricing import PlanCheck, PlanChecks
 
                 return PlanChecks(
                     checks=[PlanCheck(plan="Pro", supported=False, reason="Price not stated.")]
@@ -692,8 +692,8 @@ def test_a_price_plan_the_verifier_rejects_is_not_used():
 
 
 def test_numbers_the_buyer_never_stated_are_discarded():
-    from vendor_intelligence.pricing import Factor, Quantity
-    from vendor_intelligence.research import verified_numbers
+    from vendor_intelligence.domain.pricing import Factor, Quantity
+    from vendor_intelligence.graph.workflow import verified_numbers
 
     scenario = usage_scenario(
         quantities=[
@@ -757,7 +757,7 @@ def test_many_priced_plans_never_overflow_the_evidence_a_finding_may_cite():
 
 
 def test_a_pricing_failure_never_destroys_the_report(monkeypatch):
-    import vendor_intelligence.research as research
+    import vendor_intelligence.graph.workflow as research
 
     def broken(*args, **kwargs):
         raise RuntimeError("calculator bug")
@@ -786,7 +786,7 @@ def test_a_pricing_failure_never_destroys_the_report(monkeypatch):
 
 
 def test_a_researcher_that_crashes_keeps_what_it_had_already_recorded(monkeypatch):
-    import vendor_intelligence.research as research
+    import vendor_intelligence.graph.workflow as research
 
     original = research.researcher_graph
     crash_all = False
@@ -826,7 +826,7 @@ def test_a_researcher_that_crashes_keeps_what_it_had_already_recorded(monkeypatc
 
 
 def test_when_every_researcher_fails_the_report_still_arrives_with_unknowns(monkeypatch):
-    import vendor_intelligence.research as research
+    import vendor_intelligence.graph.workflow as research
 
     class AlwaysCrashes:
         async def astream(self, *args, **kwargs):
@@ -849,7 +849,7 @@ def test_when_every_researcher_fails_the_report_still_arrives_with_unknowns(monk
 def test_a_hung_researcher_is_cut_off_by_the_idle_timeout_and_the_run_continues():
     import time
 
-    import vendor_intelligence.research as research
+    import vendor_intelligence.graph.workflow as research
 
     class Hangs(Model):
         async def agent_step(self, system, messages, tools):
@@ -956,7 +956,7 @@ class GapLoopModel(Model):
         self.decisions = decisions
 
     async def generate(self, task, data, schema):
-        from vendor_intelligence.research_contracts import (
+        from vendor_intelligence.domain.contracts import (
             FollowUp,
             GapReview,
             Verification,
@@ -1064,8 +1064,8 @@ def test_gaps_the_lead_accepts_are_not_researched_again():
 
 
 def test_the_round_limit_stops_a_loop_that_keeps_making_progress(monkeypatch):
-    import vendor_intelligence.research as research
-    from vendor_intelligence.research_sources import Limits
+    import vendor_intelligence.graph.workflow as research
+    from vendor_intelligence.tools.sources import Limits
 
     monkeypatch.setattr(research, "LIMITS", Limits(max_gap_rounds=1))
     model = GapLoopModel()
@@ -1109,9 +1109,9 @@ def test_a_failed_lead_review_never_destroys_the_report():
 
 
 def test_gaps_exclude_the_computed_budget_requirement_and_candidates_without_sources():
-    from vendor_intelligence.pricing import UsageScenario
-    from vendor_intelligence.research import Bundle, find_gaps
-    from vendor_intelligence.research_contracts import Finding
+    from vendor_intelligence.domain.contracts import Finding
+    from vendor_intelligence.domain.pricing import UsageScenario
+    from vendor_intelligence.graph.workflow import Bundle, find_gaps
 
     def finding(vendor, requirement, verdict="unknown"):
         return Finding(
@@ -1146,7 +1146,7 @@ def test_gaps_exclude_the_computed_budget_requirement_and_candidates_without_sou
 
 
 def test_a_follow_up_replaces_a_candidates_bundle_instead_of_adding_a_second_one():
-    from vendor_intelligence.research import Bundle, merge_bundles
+    from vendor_intelligence.graph.workflow import Bundle, merge_bundles
 
     candidate = Candidate(id="a", name="A", vendor="A", query="q")
     first = Bundle(candidate, {}, [], [], ["old"])
@@ -1157,7 +1157,7 @@ def test_a_follow_up_replaces_a_candidates_bundle_instead_of_adding_a_second_one
 
 
 def test_a_search_service_failure_is_named_in_the_report_not_blamed_on_the_vendor():
-    from vendor_intelligence.research_sources import SearchUnavailable
+    from vendor_intelligence.tools.sources import SearchUnavailable
 
     class RateLimited(Sources):
         async def search(self, query, candidate=None):

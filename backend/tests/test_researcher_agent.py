@@ -4,17 +4,17 @@ from types import SimpleNamespace
 
 from test_research_workflow import Model, Sources, intake
 
-from vendor_intelligence import researcher_agent
-from vendor_intelligence.research import ResearchContext, research_graph
-from vendor_intelligence.research_contracts import Candidate, Requirement
-from vendor_intelligence.research_sources import Limits, Page
-from vendor_intelligence.researcher_agent import (
+from vendor_intelligence.agents import researcher as researcher_agent
+from vendor_intelligence.agents.researcher import (
     RECENT_TURNS,
     PassageStore,
     Workspace,
     build_messages,
     run_tool,
 )
+from vendor_intelligence.domain.contracts import Candidate, Requirement
+from vendor_intelligence.graph.workflow import ResearchContext, research_graph
+from vendor_intelligence.tools.sources import Limits, Page
 
 LONG = (
     "Overview of the product and its history. " * 20

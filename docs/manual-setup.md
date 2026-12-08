@@ -36,7 +36,7 @@ From `backend/`, after configuring only the services you intend to use:
 
 ```powershell
 uv run --env-file ../.env alembic upgrade head
-uv run --env-file ../.env uvicorn vendor_intelligence.api:app --host 127.0.0.1 --port 8000
+uv run --env-file ../.env uvicorn vendor_intelligence.api.main:app --host 127.0.0.1 --port 8000
 ```
 
 The migration command writes to the `DATABASE_URL` you selected. Run it only when you are ready to initialize that development database. No downgrade or destructive reset is needed for normal setup.

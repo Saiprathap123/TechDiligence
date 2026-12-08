@@ -6,14 +6,14 @@ from chat_fakes import SyntheticResearchModel, SyntheticSources, summary
 from chat_fakes import response as model_response
 from fastapi.testclient import TestClient
 
-from vendor_intelligence.api import app
-from vendor_intelligence.chat_contracts import ChatMessage
-from vendor_intelligence.intake import UnderstandingDecision
+from vendor_intelligence.api.main import app
+from vendor_intelligence.domain.chat_contracts import ChatMessage
+from vendor_intelligence.domain.intake import UnderstandingDecision
 
 
 @pytest.fixture
 def fake_provider():
-    from vendor_intelligence.chat_api import get_provider, get_sources
+    from vendor_intelligence.api.chat import get_provider, get_sources
 
     class Provider(SyntheticResearchModel):
         model = "synthetic-model"
@@ -57,8 +57,8 @@ def test_guest_never_opens_database_or_tracing(fake_provider, monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("Guest must not open durable storage or tracing")
 
-    monkeypatch.setattr("vendor_intelligence.chat_api.get_engine", forbidden)
-    monkeypatch.setattr("vendor_intelligence.chat_tracing.get_client", forbidden)
+    monkeypatch.setattr("vendor_intelligence.api.chat.get_engine", forbidden)
+    monkeypatch.setattr("vendor_intelligence.observability.tracing.get_client", forbidden)
     for key in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL"):
         monkeypatch.setenv(key, "synthetic")
     client = TestClient(app)
@@ -181,7 +181,7 @@ def test_failed_stream_is_not_completed_and_does_not_leak_errors(fake_provider, 
 
 
 def test_process_capacity_is_bounded_before_execution(fake_provider):
-    from vendor_intelligence.chat_api import slots
+    from vendor_intelligence.api.chat import slots
 
     assert slots.acquire(blocking=False)
     assert slots.acquire(blocking=False)
@@ -206,7 +206,7 @@ def test_invalid_bearer_does_not_fall_back_to_guest(fake_provider, monkeypatch):
     def invalid(credentials):
         raise HTTPException(401, "Invalid access token")
 
-    monkeypatch.setattr("vendor_intelligence.chat_api.current_user", invalid)
+    monkeypatch.setattr("vendor_intelligence.api.chat.current_user", invalid)
     response = TestClient(app).post(
         "/api/v1/chat/stream",
         headers={"Authorization": "Bearer invalid"},
@@ -220,7 +220,7 @@ def test_invalid_bearer_does_not_fall_back_to_guest(fake_provider, monkeypatch):
 
 
 def test_model_is_configuration_and_unknown_providers_are_rejected(monkeypatch):
-    from vendor_intelligence.chat_agent import configured_provider
+    from vendor_intelligence.agents.chat import configured_provider
 
     monkeypatch.setenv("GROQ_API_KEY", "synthetic")
     monkeypatch.setenv("GROQ_CHAT_MODEL", "openai/gpt-oss-20b")
@@ -240,8 +240,8 @@ def test_disconnect_before_body_iteration_releases_execution_slot(fake_provider)
 
     from starlette.requests import ClientDisconnect
 
-    from vendor_intelligence.chat_api import chat, slots
-    from vendor_intelligence.chat_contracts import ChatRequest
+    from vendor_intelligence.api.chat import chat, slots
+    from vendor_intelligence.domain.chat_contracts import ChatRequest
 
     async def exercise():
         response = await chat(
@@ -281,7 +281,7 @@ def test_chat_rejects_client_system_instructions(monkeypatch):
 
 
 def test_guest_chat_streams_without_a_database(monkeypatch):
-    from vendor_intelligence.chat_api import get_provider, get_sources
+    from vendor_intelligence.api.chat import get_provider, get_sources
 
     class Provider(SyntheticResearchModel):
         model = "synthetic-model"

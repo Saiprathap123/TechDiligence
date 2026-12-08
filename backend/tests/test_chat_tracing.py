@@ -3,14 +3,14 @@ from uuid import uuid4
 
 import pytest
 
-from vendor_intelligence.chat_tracing import trace_step
+from vendor_intelligence.observability.tracing import trace_step
 
 
 def test_guest_research_never_initializes_tracing(monkeypatch):
     def forbidden():
         pytest.fail("Guest export attempted")
 
-    monkeypatch.setattr("vendor_intelligence.chat_tracing.get_client", forbidden)
+    monkeypatch.setattr("vendor_intelligence.observability.tracing.get_client", forbidden)
     with trace_step(None, "research", "synthetic") as usage:
         usage.update(input_tokens=100, output_tokens=20)
 
@@ -33,7 +33,7 @@ def test_tracing_failure_does_not_block_execution_or_leak_content(monkeypatch, c
             finally:
                 closed.append(True)
 
-    monkeypatch.setattr("vendor_intelligence.chat_tracing.get_client", lambda: Client())
+    monkeypatch.setattr("vendor_intelligence.observability.tracing.get_client", lambda: Client())
     with trace_step(uuid4(), "research", "synthetic") as usage:
         usage["input_tokens"] = 1
     assert closed == [True]

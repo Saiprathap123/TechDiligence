@@ -16,22 +16,22 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Receive, Scope, Send
 
-from vendor_intelligence.auth import bearer, current_user
-from vendor_intelligence.chat_agent import (
+from vendor_intelligence.agents.chat import (
     PROMPT_VERSION,
     ChatContext,
     ChatProvider,
     chat_graph,
     configured_provider,
 )
-from vendor_intelligence.chat_contracts import ChatMessage, ChatRequest
-from vendor_intelligence.chat_store import ChatConflict, ChatLimit, ChatStore, Turn
-from vendor_intelligence.chat_tracing import trace_turn
-from vendor_intelligence.database import get_engine
-from vendor_intelligence.intake import IntakeState, read_guest_state, sign_guest_state
-from vendor_intelligence.model_errors import PROVIDER_ERRORS, QUOTA_ERRORS, TIMEOUT_ERRORS
-from vendor_intelligence.research import ResearchContext, ResearchModel
-from vendor_intelligence.research_sources import LIMITS, ResearchSources
+from vendor_intelligence.api.auth import bearer, current_user
+from vendor_intelligence.domain.chat_contracts import ChatMessage, ChatRequest
+from vendor_intelligence.domain.intake import IntakeState, read_guest_state, sign_guest_state
+from vendor_intelligence.graph.workflow import ResearchContext, ResearchModel
+from vendor_intelligence.observability.tracing import trace_turn
+from vendor_intelligence.providers.errors import PROVIDER_ERRORS, QUOTA_ERRORS, TIMEOUT_ERRORS
+from vendor_intelligence.storage.chat_store import ChatConflict, ChatLimit, ChatStore, Turn
+from vendor_intelligence.storage.database import get_engine
+from vendor_intelligence.tools.sources import LIMITS, ResearchSources
 
 router = APIRouter(prefix="/api/v1/chat", tags=["agent chat"])
 slots = threading.BoundedSemaphore(2)

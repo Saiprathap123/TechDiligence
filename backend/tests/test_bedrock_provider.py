@@ -1,7 +1,7 @@
 import asyncio
 from types import SimpleNamespace
 
-from vendor_intelligence.bedrock_provider import (
+from vendor_intelligence.providers.bedrock import (
     BedrockProvider,
     to_claude_messages,
     usage_of,

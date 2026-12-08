@@ -20,7 +20,7 @@ import httpx2
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
-from vendor_intelligence.research_contracts import SourceType
+from vendor_intelligence.domain.contracts import SourceType
 
 
 @dataclass(frozen=True)

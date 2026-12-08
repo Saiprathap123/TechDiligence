@@ -17,8 +17,8 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from pydantic import BaseModel
 
-from vendor_intelligence.chat_contracts import ChatMessage
-from vendor_intelligence.intake import (
+from vendor_intelligence.domain.chat_contracts import ChatMessage
+from vendor_intelligence.domain.intake import (
     SUMMARY_PROMPT_VERSION,
     DecisionEnvelope,
     IntakeState,
@@ -27,7 +27,7 @@ from vendor_intelligence.intake import (
 )
 
 if TYPE_CHECKING:
-    from vendor_intelligence.research import ResearchContext
+    from vendor_intelligence.graph.workflow import ResearchContext
 
 PROMPT_VERSION = SUMMARY_PROMPT_VERSION
 _quota_lock = threading.Lock()
@@ -242,7 +242,7 @@ class GroqProvider:
         data: dict[str, Any],
         schema: type[T],
     ) -> tuple[T, dict[str, int]]:
-        from vendor_intelligence.research import PROMPTS
+        from vendor_intelligence.graph.workflow import PROMPTS
         async with (
             model_admission(),
             AsyncGroq(api_key=self.key, max_retries=0, timeout=90) as client,
@@ -350,7 +350,7 @@ def configured_provider() -> ChatProvider:
         region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION", "")
         if not region:
             raise ValueError("Chat provider is not configured")
-        from vendor_intelligence.bedrock_provider import BedrockProvider
+        from vendor_intelligence.providers.bedrock import BedrockProvider
 
         return BedrockProvider(
             os.environ.get("BEDROCK_MODEL_ID", "global.anthropic.claude-sonnet-5-5"),
@@ -369,8 +369,8 @@ async def execute_research(
     state: ChatState,
     runtime: Runtime[ChatContext],
 ) -> dict[str, object]:
-    from vendor_intelligence.research import research_graph
-    from vendor_intelligence.research_contracts import Report
+    from vendor_intelligence.domain.contracts import Report
+    from vendor_intelligence.graph.workflow import research_graph
 
     writer = get_stream_writer()
     intake = state["intake"]
@@ -439,7 +439,7 @@ class ChatContext:
 
 
 async def interpret(state: ChatState, runtime: Runtime[ChatContext]) -> dict[str, object]:
-    from vendor_intelligence.chat_tracing import trace_step
+    from vendor_intelligence.observability.tracing import trace_step
 
     writer = get_stream_writer()
     writer({"type": "stage", "message": "Understanding your request"})

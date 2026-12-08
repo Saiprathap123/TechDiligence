@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import jwt
 from pydantic import BaseModel, ConfigDict, Field
 
-from vendor_intelligence.chat_contracts import ChatMessage
+from vendor_intelligence.domain.chat_contracts import ChatMessage
 
 SUMMARY_PROMPT_VERSION = "intake-understanding-v3"
 _guest_key = secrets.token_bytes(32)

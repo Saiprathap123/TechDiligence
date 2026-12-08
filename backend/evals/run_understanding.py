@@ -7,9 +7,9 @@ import json
 from pathlib import Path
 from uuid import UUID
 
-from vendor_intelligence.chat_agent import PROMPT_VERSION, SYSTEM_PROMPT, configured_provider
-from vendor_intelligence.chat_contracts import ChatMessage
-from vendor_intelligence.intake import Brief, IntakeState, apply_decision, render_brief
+from vendor_intelligence.agents.chat import PROMPT_VERSION, SYSTEM_PROMPT, configured_provider
+from vendor_intelligence.domain.chat_contracts import ChatMessage
+from vendor_intelligence.domain.intake import Brief, IntakeState, apply_decision, render_brief
 
 
 def reviewed_context():

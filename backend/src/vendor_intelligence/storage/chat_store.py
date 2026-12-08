@@ -6,9 +6,9 @@ from uuid import UUID
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from vendor_intelligence.chat_contracts import ChatMessage, ChatRequest
-from vendor_intelligence.chat_models import ChatActivity, ChatRun, Conversation
-from vendor_intelligence.intake import IntakeState
+from vendor_intelligence.domain.chat_contracts import ChatMessage, ChatRequest
+from vendor_intelligence.domain.intake import IntakeState
+from vendor_intelligence.storage.chat_models import ChatActivity, ChatRun, Conversation
 
 
 class ChatConflict(Exception):
