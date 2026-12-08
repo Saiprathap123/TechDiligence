@@ -12,7 +12,7 @@ from vendor_intelligence.domain.pricing import Quantity, UsageScenario, Factor, 
 from vendor_intelligence.agents.worker import assemble_bundle, researcher_graph
 from vendor_intelligence.graph.state import ResearchContext, surrounding_text
 from vendor_intelligence.domain.contracts import Candidate, Requirement, Verifications
-from vendor_intelligence.tools.sources import ResearchSources
+from vendor_intelligence.tools.search import ResearchSources
 from vendor_intelligence.agents.researcher import Workspace
 
 LANGFUSE_REQS = [

@@ -3,7 +3,7 @@
 from langgraph.types import Send
 
 from vendor_intelligence.graph.state import ResearchState, stage
-from vendor_intelligence.tools.sources import LIMITS
+from vendor_intelligence.limits import LIMITS
 
 
 def distribute(state: ResearchState) -> list[Send]:

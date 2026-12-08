@@ -16,7 +16,7 @@ from vendor_intelligence.domain.contracts import (
 from vendor_intelligence.domain.intake import Brief, BriefItem, IntakeState
 from vendor_intelligence.graph.state import ResearchContext
 from vendor_intelligence.graph.workflow import research_graph
-from vendor_intelligence.tools.sources import Page
+from vendor_intelligence.tools.fetch import Page
 
 
 class Model(ScriptedResearcher):
@@ -1066,7 +1066,7 @@ def test_gaps_the_lead_accepts_are_not_researched_again():
 
 def test_the_round_limit_stops_a_loop_that_keeps_making_progress(monkeypatch):
     from vendor_intelligence.graph import routing
-    from vendor_intelligence.tools.sources import Limits
+    from vendor_intelligence.limits import Limits
 
     monkeypatch.setattr(routing, "LIMITS", Limits(max_gap_rounds=1))
     model = GapLoopModel()
@@ -1159,7 +1159,7 @@ def test_a_follow_up_replaces_a_candidates_bundle_instead_of_adding_a_second_one
 
 
 def test_a_search_service_failure_is_named_in_the_report_not_blamed_on_the_vendor():
-    from vendor_intelligence.tools.sources import SearchUnavailable
+    from vendor_intelligence.tools.search import SearchUnavailable
 
     class RateLimited(Sources):
         async def search(self, query, candidate=None):

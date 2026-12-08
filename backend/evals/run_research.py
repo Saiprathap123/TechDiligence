@@ -18,7 +18,7 @@ from vendor_intelligence.domain.contracts import (
 from vendor_intelligence.domain.intake import Brief, BriefItem, IntakeState
 from vendor_intelligence.graph.state import ResearchContext
 from vendor_intelligence.graph.workflow import research_graph
-from vendor_intelligence.tools.sources import Page
+from vendor_intelligence.tools.fetch import Page
 
 
 async def evaluate(corpus: bytes) -> dict[str, object]:

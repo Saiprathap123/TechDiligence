@@ -13,7 +13,7 @@ from vendor_intelligence.agents.writer import synthesize
 from vendor_intelligence.graph.handlers import price_failed, researcher_failed, review_failed
 from vendor_intelligence.graph.routing import after_review, after_verify, distribute
 from vendor_intelligence.graph.state import ResearchContext, ResearchState
-from vendor_intelligence.tools.sources import LIMITS
+from vendor_intelligence.limits import LIMITS
 
 
 def build_research_graph(

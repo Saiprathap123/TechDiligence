@@ -165,7 +165,7 @@ class SyntheticSources:
         return ["https://example.com/docs"]
 
     async def fetch(self, url, name):
-        from vendor_intelligence.tools.sources import Page
+        from vendor_intelligence.tools.fetch import Page
 
         return Page(url, "Self-hosting is supported.", "a" * 64, "official_documentation")
 

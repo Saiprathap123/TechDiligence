@@ -36,7 +36,8 @@ from vendor_intelligence.providers.errors import (
     TIMEOUT_ERRORS,
     ModelRefusal,
 )
-from vendor_intelligence.tools.sources import Page, ResearchSources
+from vendor_intelligence.tools.fetch import Page
+from vendor_intelligence.tools.search import ResearchSources
 
 T = TypeVar("T", bound=BaseModel)
 

@@ -15,7 +15,8 @@ from vendor_intelligence.agents.researcher import (
 from vendor_intelligence.domain.contracts import Candidate, Requirement
 from vendor_intelligence.graph.state import ResearchContext
 from vendor_intelligence.graph.workflow import research_graph
-from vendor_intelligence.tools.sources import Limits, Page
+from vendor_intelligence.limits import Limits
+from vendor_intelligence.tools.fetch import Page
 
 LONG = (
     "Overview of the product and its history. " * 20

@@ -27,11 +27,12 @@ from vendor_intelligence.api.auth import bearer, current_user
 from vendor_intelligence.domain.chat_contracts import ChatMessage, ChatRequest
 from vendor_intelligence.domain.intake import IntakeState, read_guest_state, sign_guest_state
 from vendor_intelligence.graph.state import ResearchContext, ResearchModel
+from vendor_intelligence.limits import LIMITS
 from vendor_intelligence.observability.tracing import trace_turn
 from vendor_intelligence.providers.errors import PROVIDER_ERRORS, QUOTA_ERRORS, TIMEOUT_ERRORS
 from vendor_intelligence.storage.chat_store import ChatConflict, ChatLimit, ChatStore, Turn
 from vendor_intelligence.storage.database import get_engine
-from vendor_intelligence.tools.sources import LIMITS, ResearchSources
+from vendor_intelligence.tools.search import ResearchSources
 
 router = APIRouter(prefix="/api/v1/chat", tags=["agent chat"])
 slots = threading.BoundedSemaphore(2)

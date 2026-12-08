@@ -25,7 +25,8 @@ from vendor_intelligence.domain.contracts import (
     Requirement,
 )
 from vendor_intelligence.domain.pricing import PricePlan
-from vendor_intelligence.tools.sources import LIMITS, Page
+from vendor_intelligence.limits import LIMITS
+from vendor_intelligence.tools.fetch import Page
 
 PASSAGE_CHARACTERS = 480
 RECENT_TURNS = 3
