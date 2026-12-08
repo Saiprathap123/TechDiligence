@@ -7,7 +7,7 @@ from typing import Any
 
 from create_agent_researcher import run_spike
 
-from vendor_intelligence.agents.chat import configured_provider
+from vendor_intelligence.providers.config import configured_provider
 from vendor_intelligence.domain.pricing import Quantity, UsageScenario, Factor, monthly_quantities
 from vendor_intelligence.agents.worker import assemble_bundle, researcher_graph
 from vendor_intelligence.graph.state import ResearchContext, surrounding_text

@@ -220,7 +220,7 @@ def test_invalid_bearer_does_not_fall_back_to_guest(fake_provider, monkeypatch):
 
 
 def test_model_is_configuration_and_unknown_providers_are_rejected(monkeypatch):
-    from vendor_intelligence.agents.chat import configured_provider
+    from vendor_intelligence.providers.config import configured_provider
 
     monkeypatch.setenv("GROQ_API_KEY", "synthetic")
     monkeypatch.setenv("GROQ_CHAT_MODEL", "openai/gpt-oss-20b")

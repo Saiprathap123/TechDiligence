@@ -16,19 +16,15 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Receive, Scope, Send
 
-from vendor_intelligence.agents.chat import (
-    PROMPT_VERSION,
-    ChatContext,
-    ChatProvider,
-    chat_graph,
-    configured_provider,
-)
+from vendor_intelligence.agents.chat import PROMPT_VERSION, ChatContext, chat_graph
 from vendor_intelligence.api.auth import bearer, current_user
 from vendor_intelligence.domain.chat_contracts import ChatMessage, ChatRequest
 from vendor_intelligence.domain.intake import IntakeState, read_guest_state, sign_guest_state
 from vendor_intelligence.graph.state import ResearchContext, ResearchModel
 from vendor_intelligence.limits import LIMITS
 from vendor_intelligence.observability.tracing import trace_turn
+from vendor_intelligence.providers.base import ChatProvider
+from vendor_intelligence.providers.config import configured_provider
 from vendor_intelligence.providers.errors import PROVIDER_ERRORS, QUOTA_ERRORS, TIMEOUT_ERRORS
 from vendor_intelligence.storage.chat_store import ChatConflict, ChatLimit, ChatStore, Turn
 from vendor_intelligence.storage.database import get_engine

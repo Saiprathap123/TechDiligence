@@ -1,6 +1,6 @@
 """Spike (not production code): the researcher rebuilt on LangChain's create_agent.
 
-Only the loop and context handling differ from researcher_agent.py. The tools are generated
+Only the loop and context handling differ from agents/researcher.py. The tools are generated
 from the very same definitions (names, descriptions, JSON schemas) and executed by the same
 run_tool, so any difference in results comes from the framework.
 """

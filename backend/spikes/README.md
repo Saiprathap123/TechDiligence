@@ -31,7 +31,7 @@ uv run --with langchain --with "langchain-aws[anthropic]" --env-file ../.env pyt
 Result: quality and time were the same. `create_agent` made more model calls on one case and
 only matched the custom loop once the loop also got prompt caching, which needs no framework.
 Decision: keep the custom loop, adopt native prompt caching (done in
-`bedrock_provider.py`). Feasibility notes: `ChatAnthropicBedrock` accepts
+`providers/bedrock.py`). Feasibility notes: `ChatAnthropicBedrock` accepts
 `thinking={"type": "between_tools"}` and `output_config={"effort": "medium"}`; installing
 `langchain` and `langchain-aws[anthropic]` adds about 50 packages and no `langchain-classic`.
 Re-evaluate if we move to LangChain chat models for tracing or middleware.

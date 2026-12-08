@@ -209,54 +209,54 @@ def test_verification_failure_explains_quota_and_remains_incomplete():
 def test_cancelling_before_admission_does_not_reserve_future_capacity(monkeypatch):
     import pytest
 
-    from vendor_intelligence.agents import chat as chat_agent
+    from vendor_intelligence.providers import admission as admission
 
     monkeypatch.setenv("GROQ_MIN_CALL_INTERVAL_SECONDS", "15")
-    monkeypatch.setattr(chat_agent, "_next_model_call", 115.0)
-    monkeypatch.setattr(chat_agent.time, "monotonic", lambda: 100.0)
+    monkeypatch.setattr(admission, "_next_model_call", 115.0)
+    monkeypatch.setattr(admission.time, "monotonic", lambda: 100.0)
 
     async def cancelled(delay):
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(chat_agent.asyncio, "sleep", cancelled)
+    monkeypatch.setattr(admission.asyncio, "sleep", cancelled)
 
     async def run():
         with pytest.raises(asyncio.CancelledError):
-            await chat_agent.wait_for_model_slot()
+            await admission.wait_for_model_slot()
 
     asyncio.run(run())
-    assert chat_agent._next_model_call == 115.0
+    assert admission._next_model_call == 115.0
 
 
 def test_provider_token_headers_delay_admission_until_capacity_recovers(monkeypatch):
-    from vendor_intelligence.agents import chat as chat_agent
+    from vendor_intelligence.providers import admission as admission
 
-    monkeypatch.setattr(chat_agent.time, "monotonic", lambda: 100.0)
-    monkeypatch.setattr(chat_agent, "_next_model_call", 115.0)
-    chat_agent.observe_quota_headers(
+    monkeypatch.setattr(admission.time, "monotonic", lambda: 100.0)
+    monkeypatch.setattr(admission, "_next_model_call", 115.0)
+    admission.observe_quota_headers(
         {
             "x-ratelimit-limit-tokens": "8000",
             "x-ratelimit-remaining-tokens": "1200",
             "x-ratelimit-reset-tokens": "32.5s",
         }
     )
-    assert chat_agent._next_model_call >= 132.5
+    assert admission._next_model_call >= 132.5
 
 
 def test_admitted_model_exception_releases_provider_slot(monkeypatch):
     import pytest
 
-    from vendor_intelligence.agents import chat as chat_agent
+    from vendor_intelligence.providers import admission as admission
 
-    monkeypatch.setattr(chat_agent, "_next_model_call", 0.0)
-    monkeypatch.setattr(chat_agent, "_model_inflight", False)
+    monkeypatch.setattr(admission, "_next_model_call", 0.0)
+    monkeypatch.setattr(admission, "_model_inflight", False)
 
     async def run():
         with pytest.raises(ValueError):
-            async with chat_agent.model_admission():
-                assert chat_agent._model_inflight
+            async with admission.model_admission():
+                assert admission._model_inflight
                 raise ValueError("synthetic failure")
-        assert not chat_agent._model_inflight
+        assert not admission._model_inflight
 
     asyncio.run(run())
 

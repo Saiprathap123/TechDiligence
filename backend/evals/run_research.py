@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from vendor_intelligence.agents.chat import configured_provider
 from vendor_intelligence.agents.prompts import PROMPT_VERSION, PROMPTS
 from vendor_intelligence.domain.contracts import (
     Recommendation,
@@ -18,6 +17,7 @@ from vendor_intelligence.domain.contracts import (
 from vendor_intelligence.domain.intake import Brief, BriefItem, IntakeState
 from vendor_intelligence.graph.state import ResearchContext
 from vendor_intelligence.graph.workflow import research_graph
+from vendor_intelligence.providers.config import configured_provider
 from vendor_intelligence.tools.fetch import Page
 
 
