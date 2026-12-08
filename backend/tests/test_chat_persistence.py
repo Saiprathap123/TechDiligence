@@ -149,9 +149,10 @@ def test_review_state_survives_reload_and_replay_returns_its_original_version(cl
         assert session.scalar(select(Conversation)).intake["phase"] == "completed"
         runs = session.scalars(select(ChatRun)).all()
         research_run = next(item for item in runs if item.report)
-        # 15 routed calls (plan, 2 x 5 agent steps, 2 verify, synthesize, check), each
-        # recorded as started + completed.
-        assert len(research_run.steps) == 30
+        # 16 routed calls (plan, usage extraction because the brief states a number,
+        # 2 x 5 agent steps, 2 verify, synthesize, check), each recorded as started +
+        # completed.
+        assert len(research_run.steps) == 32
         assert all(
             item["selected_provider"] == "synthetic"
             for item in research_run.steps
@@ -410,6 +411,7 @@ def test_existing_ten_turn_conversation_can_finish_with_an_owned_recap(clients, 
 
     class Summarizer:
         model = "synthetic-model"
+        provider_name = "synthetic"
 
         async def understand(self, messages, state):
             return summary(messages), {"input_tokens": 12, "output_tokens": 15}
