@@ -102,7 +102,13 @@ def from_claude_message(response: Any) -> dict[str, Any]:
 
 def usage_of(response: Any) -> dict[str, int]:
     usage = response.usage
-    return {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens}
+    counts = {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens}
+    # Cache reads and writes are billed differently, so they are reported separately.
+    for key in ("cache_read_input_tokens", "cache_creation_input_tokens"):
+        value = getattr(usage, key, None)
+        if value:
+            counts[key] = value
+    return counts
 
 
 class BedrockProvider:
@@ -125,7 +131,12 @@ class BedrockProvider:
             response = await client.messages.create(
                 model=self.model,
                 max_tokens=AGENT_MAX_TOKENS,
-                system=system,
+                # The system prompt and tool definitions are identical on every step, so
+                # cache them: later steps read them at a fraction of the input price.
+                system=cast(
+                    Any,
+                    [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+                ),
                 messages=cast(Any, to_claude_messages(messages)),
                 tools=cast(Any, to_claude_tools(tools)),
                 thinking=cast(Any, {"type": "between_tools"}),
