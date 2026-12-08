@@ -13,7 +13,8 @@ from vendor_intelligence.agents.researcher import (
     run_tool,
 )
 from vendor_intelligence.domain.contracts import Candidate, Requirement
-from vendor_intelligence.graph.workflow import ResearchContext, research_graph
+from vendor_intelligence.graph.state import ResearchContext
+from vendor_intelligence.graph.workflow import research_graph
 from vendor_intelligence.tools.sources import Limits, Page
 
 LONG = (

@@ -321,7 +321,7 @@ def build_messages(state: AgentState) -> list[dict[str, Any]]:
 
 
 async def reason(state: AgentState, runtime: Runtime[Any]) -> dict[str, Any]:
-    from vendor_intelligence.graph.workflow import failure_reason
+    from vendor_intelligence.graph.state import failure_reason
     from vendor_intelligence.providers.errors import BAD_REQUEST_ERRORS
 
     ws, candidate = state["workspace"], state["candidate"]

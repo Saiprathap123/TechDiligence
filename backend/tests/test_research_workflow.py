@@ -14,7 +14,8 @@ from vendor_intelligence.domain.contracts import (
     Verifications,
 )
 from vendor_intelligence.domain.intake import Brief, BriefItem, IntakeState
-from vendor_intelligence.graph.workflow import ResearchContext, research_graph
+from vendor_intelligence.graph.state import ResearchContext
+from vendor_intelligence.graph.workflow import research_graph
 from vendor_intelligence.tools.sources import Page
 
 
@@ -692,8 +693,8 @@ def test_a_price_plan_the_verifier_rejects_is_not_used():
 
 
 def test_numbers_the_buyer_never_stated_are_discarded():
+    from vendor_intelligence.agents.cost import verified_numbers
     from vendor_intelligence.domain.pricing import Factor, Quantity
-    from vendor_intelligence.graph.workflow import verified_numbers
 
     scenario = usage_scenario(
         quantities=[
@@ -757,12 +758,12 @@ def test_many_priced_plans_never_overflow_the_evidence_a_finding_may_cite():
 
 
 def test_a_pricing_failure_never_destroys_the_report(monkeypatch):
-    import vendor_intelligence.graph.workflow as research
+    from vendor_intelligence.agents import cost
 
     def broken(*args, **kwargs):
         raise RuntimeError("calculator bug")
 
-    monkeypatch.setattr(research, "estimate", broken)
+    monkeypatch.setattr(cost, "estimate", broken)
 
     class Pricing(Model):
         def plans_for(self, vendor_id, requirements):
@@ -786,9 +787,9 @@ def test_a_pricing_failure_never_destroys_the_report(monkeypatch):
 
 
 def test_a_researcher_that_crashes_keeps_what_it_had_already_recorded(monkeypatch):
-    import vendor_intelligence.graph.workflow as research
+    from vendor_intelligence.agents import worker
 
-    original = research.researcher_graph
+    original = worker.researcher_graph
     crash_all = False
 
     class CrashesAfterRecording:
@@ -810,7 +811,7 @@ def test_a_researcher_that_crashes_keeps_what_it_had_already_recorded(monkeypatc
             async for event in original.astream(graph_input, *args, **kwargs):
                 yield event
 
-    monkeypatch.setattr(research, "researcher_graph", CrashesAfterRecording())
+    monkeypatch.setattr(worker, "researcher_graph", CrashesAfterRecording())
 
     async def run():
         result = await research_graph.ainvoke(
@@ -826,14 +827,14 @@ def test_a_researcher_that_crashes_keeps_what_it_had_already_recorded(monkeypatc
 
 
 def test_when_every_researcher_fails_the_report_still_arrives_with_unknowns(monkeypatch):
-    import vendor_intelligence.graph.workflow as research
+    from vendor_intelligence.agents import worker
 
     class AlwaysCrashes:
         async def astream(self, *args, **kwargs):
             raise RuntimeError("the agent graph crashed")
             yield  # pragma: no cover - makes this an async generator
 
-    monkeypatch.setattr(research, "researcher_graph", AlwaysCrashes())
+    monkeypatch.setattr(worker, "researcher_graph", AlwaysCrashes())
 
     async def run():
         result = await research_graph.ainvoke(
@@ -1064,10 +1065,10 @@ def test_gaps_the_lead_accepts_are_not_researched_again():
 
 
 def test_the_round_limit_stops_a_loop_that_keeps_making_progress(monkeypatch):
-    import vendor_intelligence.graph.workflow as research
+    from vendor_intelligence.graph import routing
     from vendor_intelligence.tools.sources import Limits
 
-    monkeypatch.setattr(research, "LIMITS", Limits(max_gap_rounds=1))
+    monkeypatch.setattr(routing, "LIMITS", Limits(max_gap_rounds=1))
     model = GapLoopModel()
     three = brief_state(
         ("A", "Must support self-hosting", "constraint"),
@@ -1111,7 +1112,8 @@ def test_a_failed_lead_review_never_destroys_the_report():
 def test_gaps_exclude_the_computed_budget_requirement_and_candidates_without_sources():
     from vendor_intelligence.domain.contracts import Finding
     from vendor_intelligence.domain.pricing import UsageScenario
-    from vendor_intelligence.graph.workflow import Bundle, find_gaps
+    from vendor_intelligence.graph.gaps import find_gaps
+    from vendor_intelligence.graph.state import Bundle
 
     def finding(vendor, requirement, verdict="unknown"):
         return Finding(
@@ -1146,7 +1148,7 @@ def test_gaps_exclude_the_computed_budget_requirement_and_candidates_without_sou
 
 
 def test_a_follow_up_replaces_a_candidates_bundle_instead_of_adding_a_second_one():
-    from vendor_intelligence.graph.workflow import Bundle, merge_bundles
+    from vendor_intelligence.graph.state import Bundle, merge_bundles
 
     candidate = Candidate(id="a", name="A", vendor="A", query="q")
     first = Bundle(candidate, {}, [], [], ["old"])

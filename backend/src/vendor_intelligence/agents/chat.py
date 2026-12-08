@@ -27,7 +27,7 @@ from vendor_intelligence.domain.intake import (
 )
 
 if TYPE_CHECKING:
-    from vendor_intelligence.graph.workflow import ResearchContext
+    from vendor_intelligence.graph.state import ResearchContext
 
 PROMPT_VERSION = SUMMARY_PROMPT_VERSION
 _quota_lock = threading.Lock()
@@ -242,7 +242,7 @@ class GroqProvider:
         data: dict[str, Any],
         schema: type[T],
     ) -> tuple[T, dict[str, int]]:
-        from vendor_intelligence.graph.workflow import PROMPTS
+        from vendor_intelligence.agents.prompts import PROMPTS
         async with (
             model_admission(),
             AsyncGroq(api_key=self.key, max_retries=0, timeout=90) as client,

@@ -22,7 +22,7 @@ from langchain_aws import ChatAnthropicBedrock
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.tools import StructuredTool
 
-from vendor_intelligence.graph.workflow import PROMPTS
+from vendor_intelligence.agents.prompts import PROMPTS
 from vendor_intelligence.domain.contracts import Candidate, Requirement
 from vendor_intelligence.tools.sources import ResearchSources
 from vendor_intelligence.agents.researcher import TOOLS, Workspace, run_tool

@@ -151,7 +151,7 @@ class BedrockProvider:
         data: dict[str, Any],
         schema: type[T],
     ) -> tuple[T, dict[str, int]]:
-        from vendor_intelligence.graph.workflow import PROMPTS
+        from vendor_intelligence.agents.prompts import PROMPTS
 
         return await self._structured(PROMPTS[task], json.dumps(data, ensure_ascii=False), schema)
 
