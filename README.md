@@ -6,19 +6,19 @@ The AI Technical Vendor Intelligence product will compare scoped candidates agai
 
 ## Current working slice
 
-Chat interprets requirements and presents a reviewable brief. Confirmation starts a LangGraph lead, parallel per-candidate research workers, an independent evidence verifier, synthesis and a recommendation check. The report shows a complete requirement/candidate matrix, exact source excerpts, verification reasons and unknown/conflicting findings. Human acceptance binds to the reviewed report and brief; corrections require a new reviewed version. There is no keyword-based approval lookup or mandatory project/save form.
+Chat interprets requirements and presents a reviewable brief: what you need and want become requirements, facts about your situation (team, traffic, stack) become background. Confirmation starts a LangGraph lead that plans the candidates, parallel tool-using researcher agents (one per candidate), an independent evidence verifier, a pricing step and a recommendation check. The report shows a complete requirement/candidate matrix, exact source excerpts, verification reasons, unknown/conflicting findings and, when you state a monthly budget and your volume, a cost table whose arithmetic is computed by code from verified published prices. Human acceptance binds to the reviewed report and brief; corrections require a new reviewed version. There is no keyword-based approval lookup or mandatory project/save form.
 
 Sign-in is optional. Guests keep chat, review state and results only in browser/request memory, with no PostgreSQL or Langfuse export. Guest state expires after an hour or backend restart. Signed-in history, evidence reports, pre-call routing records, usage, latency and acceptance state persist automatically with ownership checks. Apply migration 0004 before using signed-in research. Legacy project/draft tables remain preserved, while their routes return 404.
 
-Public discovery consumes the official Exa MCP keyless search service through the official Python MCP SDK. No additional key is needed; no paid fallback or arbitrary MCP tools are enabled. Search results are untrusted discovery hints. Controlled HTTPS fetch checks robots, pins public DNS addresses, rejects redirects/credentials/private networks, and bounds time and bytes. Full pages remain ephemeral; the model selects passage IDs and code retains exact excerpts. Initial factual verdicts require recognized official domains in `research-policy.toml` plus verifier support. Unrecognized, blocked, stale or unsupported evidence remains unknown.
+Public discovery consumes the official Exa MCP keyless search service through the official Python MCP SDK. No additional key is needed; no paid fallback or arbitrary MCP tools are enabled. Search results are untrusted discovery hints. Controlled HTTPS fetch checks robots, pins public DNS addresses, rejects credentials/query strings/private networks, follows redirects only inside the already-verified vendor domain (at most three hops, every hop re-checked), and bounds time and bytes. Full pages remain ephemeral; the model selects passage IDs and code retains exact excerpts. Initial factual verdicts require a vendor domain verified at run time (its label matches the vendor name and a same-named GitHub organization lists it as its website) plus verifier support. Unrecognized, blocked, stale or unsupported evidence remains unknown.
 
-Groq `openai/gpt-oss-120b` uses strict non-streaming structured outputs. SSE sends real processing stages rather than private reasoning or simulated typing. Defaults: two candidates when unspecified (up to five named), two pages/candidate, two concurrent workers, up to thirteen research calls plus intake, 2,048 output tokens/call and a 240-second request deadline. A per-process admission interval defaults to 15 seconds; dispatch also honors the provider's reported token capacity/reset, with one model call in flight. Source text is capped at 3,000 characters/page and research inputs at 18,000 characters for the free-quota demo; `GROQ_MIN_CALL_INTERVAL_SECONDS` is configurable. Quota errors stop additional model calls without retries. The UI can stop work and inspect limits and unknowns. Token usage and latency are recorded; dollar cost is not yet estimated.
+Models are configuration: `MODEL_PROVIDER=groq` (free tier, slow) or `MODEL_PROVIDER=bedrock` (Claude Sonnet 5.5 on Amazon Bedrock through the standard AWS credential chain, `AWS_REGION`, `BEDROCK_MODEL_ID`), plus `GROQ_CHAT_MODEL`. Understanding and planning use strict structured outputs. Each candidate is researched by a tool-using LangGraph agent (search, fetch, find/read passages, record findings, finish) whose context is rebuilt from a compact ledger each step, so requests stay small. SSE sends real stages, including each tool the agent calls. There are no artificial caps on message length, turns, tokens, pages or model calls; only termination guards (a per-agent step guard, repeat/error detection and a one-hour hang guard, `RESEARCH_TIMEOUT_SECONDS`) and the provider's own limits. The free Groq tier allows 8,000 tokens per minute, so runs wait for reported capacity and can be slow; a quota error stops the run without retrying. `GROQ_MIN_CALL_INTERVAL_SECONDS` optionally adds a fixed gap (default 0).
 
 Keep this development build on loopback. It is request-scoped, without durable workers/restart recovery or shared multi-process abuse controls. Langfuse exports signed-in metadata/model usage/tool spans when configured; credentials and synthetic OTLP ingestion were accepted, but trace readback/dashboard visibility remains unconfirmed. Synthetic evals and a small live retrieval smoke do not establish broad vendor accuracy or production readiness.
 
 ## Local development
 
-Requires Python 3.12+, uv 0.8.14, Node.js 22+, and npm 10.9.3. Dependency lockfiles are tracked. Chat needs a personal Groq key in the ignored root `.env`; automated tests use a synthetic provider and need no model credentials. Real GitHub login needs configured Supabase settings. Free quota depends on your Groq account; the app cannot control provider billing configuration.
+Requires Python 3.12+, uv 0.8.14, Node.js 22+, and npm 10.9.3. Dependency lockfiles are tracked. Chat needs model credentials in the ignored root `.env`: either a personal Groq key (`MODEL_PROVIDER=groq`, free tier, slow) or AWS credentials with access to Claude on Amazon Bedrock (`MODEL_PROVIDER=bedrock`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`; Bedrock is billed to your AWS account). Automated tests use a synthetic provider and need no model credentials. Real GitHub login needs configured Supabase settings. The app cannot control provider billing configuration.
 
 From `backend/`:
 
@@ -37,9 +37,27 @@ npm run dev
 
 Open [the local UI](http://127.0.0.1:3000). API schema: [local OpenAPI UI](http://127.0.0.1:8000/docs). The frontend forwards chat through a same-origin streaming bridge. `INTERNAL_API_ORIGIN` is server-controlled; never take it from user input. Dependency install scripts are disabled by `.npmrc`.
 
-Missing database/auth settings disable protected routes with 503; guest chat needs only Groq configuration. Use `http://127.0.0.1:3000` consistently with the configured Supabase redirects. Set Next.js server-only auth variables in `apps/web/.env.local`; keep the Groq key in root `.env`, never a frontend/public variable. See [manual setup](docs/manual-setup.md).
+Missing database/auth settings disable protected routes with 503; guest chat needs only the model configuration. Use `http://127.0.0.1:3000` consistently with the configured Supabase redirects. Set Next.js server-only auth variables in `apps/web/.env.local`; keep model credentials in root `.env`, never a frontend/public variable. See [manual setup](docs/manual-setup.md).
 
 If uv's default cache is unavailable in a restricted environment, point `UV_CACHE_DIR` to an ignored workspace directory. The build session installed a workspace-local Python under `.tools/python`; that toolchain is not part of the source repository.
+
+## Try it
+
+With the API and web app running, open http://127.0.0.1:3000, paste a message exactly as written, read the brief the assistant shows, then reply `confirm` (or send a correction first). On Claude via Bedrock a research run takes one to two minutes and costs roughly $0.30 to $0.50; on the free Groq tier expect it to be much slower. Each report lists its limits and every source it used.
+
+**1. Observability with a budget** (three platforms, cost at your volume)
+
+> ok so i'm building a ticket booking agent. basically a few llm agents that search events, check if seats are available and then actually book through a payment api. i need to see whats going on inside it when something breaks, like which agent called which tool and why a booking failed. we're a team of 5, doing around 5k bookings a day, probably 10ish traces per booking. i dont want to spend more than 150 a month on this. would be nice to self host because theres customer data in there but not a dealbreaker. no idea about data residency yet
+
+Look for: tracing needs as requirements, team and traffic listed as background, and a cost table with the arithmetic (for example a plan priced from its published rate against your 1.5 million traces a month). The budget row stays `unknown` when self-hosting or plans priced by quote cannot be priced, rather than guessing.
+
+**2. Where to host a backend** (platforms compared on long requests)
+
+> where should i host the backend for my ai agent app? its a fastapi service, it calls claude and a couple of other apis, some requests run for like 2-3 minutes so serverless timeouts scare me. i also need a postgres db. just me and one other dev right now, so i dont want kubernetes or anything heavy. would like to deploy straight from github. under 50 bucks a month for now
+
+Look for: the 2-3 minute requirement judged against each platform's own documented request limits, evidence excerpts you can open, and `unknown` wherever a platform's docs do not settle the question. The recommendation is provisional and you accept or correct it in chat.
+
+More cases are in [backend/evals/manual_test_cases.md](backend/evals/manual_test_cases.md).
 
 ## Checks
 
