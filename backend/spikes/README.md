@@ -35,3 +35,12 @@ Decision: keep the custom loop, adopt native prompt caching (done in
 `thinking={"type": "between_tools"}` and `output_config={"effort": "medium"}`; installing
 `langchain` and `langchain-aws[anthropic]` adds about 50 packages and no `langchain-classic`.
 Re-evaluate if we move to LangChain chat models for tracing or middleware.
+
+## LangGraph error handlers and idle timeouts (2026-12-08)
+
+`langgraph_handler_semantics.py` checks, on the installed langgraph 1.2.25, how a node
+`error_handler` and `idle_timeout` behave in our graph shape (a `Send` fan-out with a reducer
+key). Findings: a handler can take the runtime context; a hung worker is cut off by its idle
+timeout while the others finish; and a handler's update does not follow the node's normal
+edges, so a handler must name its next node with `goto`. Run it with
+`uv run python spikes/langgraph_handler_semantics.py` from `backend/`.

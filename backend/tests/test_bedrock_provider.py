@@ -73,3 +73,8 @@ def test_tool_results_share_one_user_turn_and_the_conversation_ends_with_the_use
     assert [block["type"] for block in converted[2]["content"]] == ["tool_result"] * 2
     ended_by_assistant = to_claude_messages(messages[:2] + [{"role": "assistant", "content": "hi"}])
     assert ended_by_assistant[-1]["role"] == "user"
+
+
+def test_transient_provider_errors_are_retried_by_the_sdk_a_bounded_number_of_times():
+    client = BedrockProvider("test-model", "us-east-1")._client()
+    assert client.max_retries == 2

@@ -9,10 +9,11 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, Protocol, TypedDict, TypeVar
 from uuid import UUID, uuid4
 
-from langgraph.config import get_config, get_stream_writer
+from langgraph.config import get_stream_writer
+from langgraph.errors import NodeError, NodeTimeoutError
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
-from langgraph.types import Send
+from langgraph.types import Command, Send, TimeoutPolicy
 from pydantic import BaseModel, ValidationError
 
 from vendor_intelligence.intake import IntakeState
@@ -44,8 +45,12 @@ from vendor_intelligence.research_contracts import (
     check_finding,
     complete_matrix,
 )
-from vendor_intelligence.research_sources import Page, ResearchSources
-from vendor_intelligence.researcher_agent import Workspace, build_researcher_graph
+from vendor_intelligence.research_sources import LIMITS, Page, ResearchSources
+from vendor_intelligence.researcher_agent import (
+    Workspace,
+    agent_config,
+    build_researcher_graph,
+)
 
 T = TypeVar("T", bound=BaseModel)
 PROMPT_VERSION = "evidence-research-v4"
@@ -241,6 +246,9 @@ class ResearchContext:
     usage: dict[str, int] = field(default_factory=dict)
     semaphore: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(2))
     quota_exhausted: bool = False
+    # Each researcher's working state by candidate id, so a failed or timed-out researcher's
+    # partial findings can still be recovered by its error handler.
+    workspaces: dict[str, Workspace] = field(default_factory=dict)
 
     async def _routed(
         self,
@@ -444,7 +452,7 @@ def distribute(state: ResearchState) -> list[Send]:
 async def researcher(state: ResearchState, runtime: Runtime[ResearchContext]) -> dict[str, Any]:
     candidate = state["candidate"]
     stage(f"Researching {candidate.name}: starting research agent")
-    workspace = Workspace()
+    workspace = runtime.context.workspaces.setdefault(candidate.id, Workspace())
     writer = get_stream_writer()
     scenario = state.get("scenario")
     quantities, usage_notes = monthly_quantities(scenario) if scenario else ({}, {})
@@ -456,32 +464,50 @@ async def researcher(state: ResearchState, runtime: Runtime[ResearchContext]) ->
             f"spending limit: ${scenario.budget_cap_usd_per_month:,.0f} per month "
             f"(requirement {scenario.budget_requirement_id})"
         )
-    try:
-        # Events from a graph run inside a node do not reach the parent's stream by
-        # themselves, so re-emit them. The workspace is shared by reference.
-        async for event in researcher_graph.astream(
-            {
-                "candidate": candidate,
-                "requirements": state["requirements"],
-                "workspace": workspace,
-                "context": state.get("context", []),
-                "usage_lines": usage_lines,
-                "drivers": list(quantities),
-                "steps": 0,
-                "status": "running",
-            },
-            get_config(),
-            context=runtime.context,
-            stream_mode="custom",
-        ):
-            writer(event)
-    except Exception as error:
-        workspace.limitations.append(
-            f"{candidate.name}: research incomplete. {failure_reason(error)}"
-        )
-    domain = getattr(runtime.context.sources, "verified_domains", {}).get(
-        candidate.vendor.casefold()
+    # Events from a graph run inside a node do not reach the parent's stream by themselves,
+    # so re-emit them. The workspace is shared by reference. A failure or a timeout is
+    # handled by researcher_failed, which keeps whatever was already recorded.
+    async for event in researcher_graph.astream(
+        {
+            "candidate": candidate,
+            "requirements": state["requirements"],
+            "workspace": workspace,
+            "context": state.get("context", []),
+            "usage_lines": usage_lines,
+            "drivers": list(quantities),
+            "computed_requirement_id": scenario.budget_requirement_id if scenario else None,
+            "steps": 0,
+            "status": "running",
+        },
+        agent_config(),
+        context=runtime.context,
+        stream_mode="custom",
+    ):
+        writer(event)
+    return {"bundles": [finish_bundle(candidate, workspace, runtime.context)]}
+
+
+def researcher_failed(
+    state: ResearchState, error: NodeError, runtime: Runtime[ResearchContext]
+) -> Command[Any]:
+    """Error handler for a researcher: keep its partial findings and say why it stopped."""
+    candidate = state["candidate"]
+    workspace = runtime.context.workspaces.setdefault(candidate.id, Workspace())
+    if isinstance(error.error, NodeTimeoutError):
+        reason = "It showed no activity for too long and was stopped."
+    else:
+        cause = error.error
+        reason = failure_reason(cause if isinstance(cause, Exception) else RuntimeError())
+    workspace.limitations.append(f"{candidate.name}: research incomplete. {reason}")
+    # A handler's update does not follow the node's edges, so it must name the next step.
+    return Command(
+        update={"bundles": [finish_bundle(candidate, workspace, runtime.context)]},
+        goto="verify",
     )
+
+
+def finish_bundle(candidate: Candidate, workspace: Workspace, context: ResearchContext) -> Bundle:
+    domain = getattr(context.sources, "verified_domains", {}).get(candidate.vendor.casefold())
     if domain:
         workspace.notes.append(
             f"{candidate.name}: official source verified automatically as {domain}; "
@@ -491,7 +517,7 @@ async def researcher(state: ResearchState, runtime: Runtime[ResearchContext]) ->
         workspace.limitations.append(
             f"{candidate.name}: no official source could be verified; findings remain unknown."
         )
-    return {"bundles": [assemble_bundle(candidate, workspace)]}
+    return assemble_bundle(candidate, workspace)
 
 
 def assemble_bundle(candidate: Candidate, workspace: Workspace) -> Bundle:
@@ -623,18 +649,17 @@ async def verify(state: ResearchState, runtime: Runtime[ResearchContext]) -> dic
     return {"findings": matrix}
 
 
-async def price(state: ResearchState, runtime: Runtime[ResearchContext]) -> dict[str, Any]:
+def price_failed(state: ResearchState, error: NodeError) -> Command[Any]:
     """Cost is an add-on: if it fails, the report is still produced, without it."""
-    try:
-        return await compute_prices(state, runtime)
-    except Exception as error:
-        detail = str(error)[:100] if type(error) is ValueError else type(error).__name__
-        return {"estimates": [], "notes": [f"Cost calculation was skipped ({detail})."]}
+    cause = error.error
+    detail = str(cause)[:100] if type(cause) is ValueError else type(cause).__name__
+    return Command(
+        update={"estimates": [], "notes": [f"Cost calculation was skipped ({detail})."]},
+        goto="synthesize",
+    )
 
 
-async def compute_prices(
-    state: ResearchState, runtime: Runtime[ResearchContext]
-) -> dict[str, Any]:
+async def price(state: ResearchState, runtime: Runtime[ResearchContext]) -> dict[str, Any]:
     """Verify the recorded price plans, compute the cost for the buyer's volume in code,
     and set the spending requirement from the result."""
     scenario = state.get("scenario")
@@ -837,16 +862,33 @@ async def synthesize(state: ResearchState, runtime: Runtime[ResearchContext]) ->
 
 
 researcher_graph = build_researcher_graph(ResearchContext)
-builder = StateGraph(ResearchState, context_schema=ResearchContext)
-builder.add_node("lead", lead)
-builder.add_node("research", researcher)
-builder.add_node("verify", verify)
-builder.add_node("price", price)
-builder.add_node("synthesize", synthesize)
-builder.add_edge(START, "lead")
-builder.add_conditional_edges("lead", distribute, ["research"])
-builder.add_edge("research", "verify")
-builder.add_edge("verify", "price")
-builder.add_edge("price", "synthesize")
-builder.add_edge("synthesize", END)
-research_graph = builder.compile()
+
+
+def build_research_graph(
+    researcher_idle_timeout: float | None = LIMITS.researcher_idle_timeout_seconds,
+) -> Any:
+    """The assessment graph. A researcher that crashes or shows no activity for too long
+    keeps its partial findings, and a failed cost step never costs the report."""
+    builder = StateGraph(ResearchState, context_schema=ResearchContext)
+    builder.add_node("lead", lead)
+    builder.add_node(
+        "research",
+        researcher,
+        error_handler=researcher_failed,
+        timeout=TimeoutPolicy(idle_timeout=researcher_idle_timeout)
+        if researcher_idle_timeout
+        else None,
+    )
+    builder.add_node("verify", verify)
+    builder.add_node("price", price, error_handler=price_failed)
+    builder.add_node("synthesize", synthesize)
+    builder.add_edge(START, "lead")
+    builder.add_conditional_edges("lead", distribute, ["research"])
+    builder.add_edge("research", "verify")
+    builder.add_edge("verify", "price")
+    builder.add_edge("price", "synthesize")
+    builder.add_edge("synthesize", END)
+    return builder.compile()
+
+
+research_graph = build_research_graph()

@@ -30,6 +30,7 @@ class Limits:
     agent_max_steps: int = 80  # per researcher: the loop must be able to stop
     timeout_seconds: int = int(os.environ.get("RESEARCH_TIMEOUT_SECONDS", "3600"))  # hang guard
     page_timeout_seconds: int = 8  # per page request
+    researcher_idle_timeout_seconds: int = 300  # no activity at all in a researcher
 
 
 LIMITS = Limits()

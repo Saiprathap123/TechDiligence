@@ -766,3 +766,153 @@ def test_a_pricing_failure_never_destroys_the_report(monkeypatch):
         assert any("Cost calculation was skipped" in item for item in report.limitations)
 
     asyncio.run(run())
+
+
+def test_a_researcher_that_crashes_keeps_what_it_had_already_recorded(monkeypatch):
+    import vendor_intelligence.research as research
+
+    original = research.researcher_graph
+    crash_all = False
+
+    class CrashesAfterRecording:
+        async def astream(self, graph_input, *args, **kwargs):
+            workspace = graph_input["workspace"]
+            if graph_input["candidate"].id == "v1":
+                page_id = workspace.store.add(
+                    Page("https://example.com/docs", "Self-hosting is supported.", "a" * 64,
+                         "official_documentation")
+                )
+                workspace.store.read(page_id, 0, 1)
+                workspace.ledger["r1"] = {
+                    "claim": "Self-hosting is supported.",
+                    "verdict": "met",
+                    "passage_ids": [f"{page_id}:0"],
+                }
+            if graph_input["candidate"].id == "v1" or crash_all:
+                raise RuntimeError("the agent graph crashed")
+            async for event in original.astream(graph_input, *args, **kwargs):
+                yield event
+
+    monkeypatch.setattr(research, "researcher_graph", CrashesAfterRecording())
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []}, context=ResearchContext(Model(), Sources())
+        )
+        report = result["report"]
+        kept = next(f for f in report.findings if f.vendor_id == "v1" and f.requirement_id == "r1")
+        assert kept.verdict == "met"
+        assert report.research_status == "incomplete"
+        assert any("v1" in item and "research incomplete" in item for item in report.limitations)
+
+    asyncio.run(run())
+
+
+def test_when_every_researcher_fails_the_report_still_arrives_with_unknowns(monkeypatch):
+    import vendor_intelligence.research as research
+
+    class AlwaysCrashes:
+        async def astream(self, *args, **kwargs):
+            raise RuntimeError("the agent graph crashed")
+            yield  # pragma: no cover - makes this an async generator
+
+    monkeypatch.setattr(research, "researcher_graph", AlwaysCrashes())
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []}, context=ResearchContext(Model(), Sources())
+        )
+        report = result["report"]
+        assert all(row.verdict == "unknown" for row in report.findings)
+        assert report.research_status == "incomplete"
+
+    asyncio.run(run())
+
+
+def test_a_hung_researcher_is_cut_off_by_the_idle_timeout_and_the_run_continues():
+    import time
+
+    import vendor_intelligence.research as research
+
+    class Hangs(Model):
+        async def agent_step(self, system, messages, tools):
+            if "v1" in messages[0]["content"]:
+                await asyncio.sleep(5)
+            return await super().agent_step(system, messages, tools)
+
+    graph = research.build_research_graph(researcher_idle_timeout=0.4)
+    calls = []
+
+    async def record(entry):
+        calls.append(entry)
+
+    async def run():
+        started = time.monotonic()
+        result = await graph.ainvoke(
+            {"intake": intake(), "bundles": []},
+            context=ResearchContext(Hangs(), Sources(), record=record),
+        )
+        assert time.monotonic() - started < 4  # the hang was cut off, not waited out
+        report = result["report"]
+        # Verification ran once: only the healthy candidate had findings to check, so exactly
+        # one verifier call means the step was not repeated for the failed worker.
+        assert [c["task_type"] for c in calls if c["status"] == "started"].count("verify") == 1
+        assert any("v1" in item and "no activity" in item for item in report.limitations)
+        healthy = next(f for f in report.findings if f.vendor_id == "v2")
+        assert healthy.requirement_id == "r1"  # the other candidate was unaffected
+        assert report.findings
+
+    asyncio.run(run())
+
+
+def test_finishing_without_recording_anything_is_rejected_once():
+    class Finishes(Model):
+        calls = {}
+
+        async def agent_step(self, system, messages, tools):
+            import json
+
+            vendor = "v1" if "vendor_id v1" in messages[0]["content"] else "v2"
+            Finishes.calls[vendor] = Finishes.calls.get(vendor, 0) + 1
+            message = {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": f"c{vendor}{Finishes.calls[vendor]}",
+                        "type": "function",
+                        "function": {"name": "finish", "arguments": json.dumps({})},
+                    }
+                ],
+            }
+            return message, {}
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []}, context=ResearchContext(Finishes(), Sources())
+        )
+        # First finish is refused (requirements unrecorded); the second is accepted.
+        assert Finishes.calls == {"v1": 2, "v2": 2}
+        assert all(row.verdict == "unknown" for row in result["report"].findings)
+
+    asyncio.run(run())
+
+
+def test_the_spending_requirement_does_not_block_finishing():
+    class Pricing(Model):
+        async def generate(self, task, data, schema):
+            if task == "extract_usage":
+                return usage_scenario(quantities=[]), {}
+            return await super().generate(task, data, schema)
+
+    async def run():
+        context = ResearchContext(Pricing(), Sources())
+        await research_graph.ainvoke(
+            {"intake": brief_state(*PRICING_BRIEF), "bundles": []}, context=context
+        )
+        # plan, usage, 2 x (search, fetch, read, record r1, finish) and 2 verify. There is no
+        # recommendation step because r2 stays unknown, and no extra "finish" retry because r2
+        # is the spending requirement the application computes (that would make 16).
+        assert context.calls == 14
+
+    asyncio.run(run())

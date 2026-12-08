@@ -12,8 +12,9 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, TypedDict
 from urllib.parse import urlsplit
 
-from langgraph.config import get_stream_writer
+from langgraph.config import get_config, get_stream_writer
 from langgraph.graph import END, START, StateGraph
+from langgraph.managed.is_last_step import RemainingSteps
 from langgraph.runtime import Runtime
 from pydantic import ValidationError
 
@@ -229,6 +230,9 @@ class AgentState(TypedDict, total=False):
     context: list[str]
     usage_lines: list[str]
     drivers: list[str]
+    remaining_steps: RemainingSteps
+    finish_warned: bool
+    computed_requirement_id: str | None
 
 
 def as_list(value: Any) -> list[str]:
@@ -311,7 +315,8 @@ async def reason(state: AgentState, runtime: Runtime[Any]) -> dict[str, Any]:
 
     ws, candidate = state["workspace"], state["candidate"]
     steps = state.get("steps", 0)
-    if steps >= LIMITS.agent_max_steps:
+    # LangGraph's own step budget: stop gracefully before it raises GraphRecursionError.
+    if state.get("remaining_steps", 99) <= 2:
         ws.limitations.append(f"{candidate.name}: research reached its step guard.")
         return {"status": "stopped", "stop_reason": "step guard"}
     try:
@@ -510,8 +515,22 @@ async def act(state: AgentState, runtime: Runtime[Any]) -> dict[str, Any]:
             result, note = {"error": "Arguments must be a JSON object"}, f"{name} bad arguments"
         else:
             if name == "finish":
-                result, note = {"ok": True}, "finish"
-                update["status"] = "finished"
+                unrecorded = [
+                    item.id
+                    for item in state["requirements"]
+                    if item.id not in ws.ledger and item.id != state.get("computed_requirement_id")
+                ]
+                if unrecorded and not state.get("finish_warned"):
+                    # Ending early is allowed, but only knowingly: say what is missing once.
+                    result = {
+                        "error": f"No finding is recorded for {unrecorded}. Record each one "
+                        "(unknown is a valid verdict) or call finish again to end anyway."
+                    }
+                    note = f"finish refused: {unrecorded} not recorded"
+                    update["finish_warned"] = True
+                else:
+                    result, note = {"ok": True}, "finish"
+                    update["status"] = "finished"
             else:
                 try:
                     result, note = await run_tool(name, args, state, runtime)
@@ -544,6 +563,12 @@ async def act(state: AgentState, runtime: Runtime[Any]) -> dict[str, Any]:
 
 def after_act(state: AgentState) -> str:
     return END if state.get("status") in ("finished", "stopped") else "reason"
+
+
+def agent_config() -> dict[str, Any]:
+    """The parent's run config with a recursion limit sized to the step guard: each agent
+    step is two supersteps (reason, act)."""
+    return {**get_config(), "recursion_limit": 2 * LIMITS.agent_max_steps + 4}
 
 
 def build_researcher_graph(context_schema: type) -> Any:

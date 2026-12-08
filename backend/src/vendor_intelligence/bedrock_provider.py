@@ -118,8 +118,9 @@ class BedrockProvider:
         self.model, self.region, self.effort = model, region, effort
 
     def _client(self) -> AsyncAnthropicBedrock:
-        # No SDK retries: a throttle surfaces as a visible quota error, like every provider.
-        return AsyncAnthropicBedrock(aws_region=self.region, max_retries=0, timeout=900)
+        # The SDK retries transient failures (connection errors, 429, 5xx) with backoff, a
+        # bounded number of times; anything still failing surfaces as a visible error.
+        return AsyncAnthropicBedrock(aws_region=self.region, max_retries=2, timeout=900)
 
     async def agent_step(
         self,
