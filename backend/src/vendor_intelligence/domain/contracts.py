@@ -112,10 +112,37 @@ class Finding(ProposedFinding):
     confidence: Literal["limited", "moderate"]
 
 
+class ReportPoint(StrictModel):
+    """One statement in the report. It stands only if it cites verified findings."""
+
+    text: str = Field(min_length=1, max_length=400)
+    finding_refs: list[str] = Field(description="vendor_id/requirement_id it rests on")
+
+
 class Recommendation(StrictModel):
     preferred_vendor_id: str | None
     rationale: str = Field(min_length=1, max_length=1000)
-    finding_refs: list[str] = Field(max_length=12, description="vendor_id/requirement_id")
+    finding_refs: list[str] = Field(description="vendor_id/requirement_id")
+    tradeoffs: list[ReportPoint] = Field(default_factory=list)
+    risks: list[ReportPoint] = Field(default_factory=list)
+    would_change: list[ReportPoint] = Field(
+        default_factory=list, description="Evidence that would change the decision"
+    )
+
+
+class UnknownItem(StrictModel):
+    vendor_id: str
+    requirement_id: str
+    verdict: Literal["unknown", "conflicting"]
+    reason: str
+
+
+class SourceRef(StrictModel):
+    url: str = Field(max_length=2048)
+    vendor_id: str
+    source_type: SourceType
+    retrieved_at: datetime
+    evidence_ids: list[str]
 
 
 class SynthesisCheck(StrictModel):
@@ -169,6 +196,10 @@ class Report(StrictModel):
     follow_up_rounds: int = 0
     cost_estimates: list[CostEstimate] = Field(default_factory=list)
     budget_cap_usd: float | None = None
+    decision: Literal["recommend", "conditional", "abstain"] = "abstain"
+    conditions: list[str] = Field(default_factory=list)
+    unknowns: list[UnknownItem] = Field(default_factory=list)
+    sources: list[SourceRef] = Field(default_factory=list)
 
 
 def check_finding(finding: Finding, evidence: list[Evidence]) -> Finding:

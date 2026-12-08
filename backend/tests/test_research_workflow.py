@@ -1175,3 +1175,70 @@ def test_a_search_service_failure_is_named_in_the_report_not_blamed_on_the_vendo
         assert all(row.verdict == "unknown" for row in result["report"].findings)
 
     asyncio.run(run())
+
+
+def test_the_report_carries_unknowns_sources_and_a_decision():
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []}, context=ResearchContext(Model(), Sources())
+        )
+        report = result["report"]
+        assert report.decision == "recommend"
+        assert report.conditions == []
+        assert [(u.vendor_id, u.verdict) for u in report.unknowns] == [("v2", "unknown")]
+        assert [(s.vendor_id, s.url) for s in report.sources] == [
+            ("v1", "https://example.com/docs"),
+            ("v2", "https://example.com/docs"),
+        ]
+
+    asyncio.run(run())
+
+
+def test_tradeoffs_without_a_real_citation_are_left_out_and_the_rest_are_kept():
+    from vendor_intelligence.domain.contracts import ReportPoint
+
+    class WithPoints(Model):
+        async def generate(self, task, data, schema):
+            if task == "synthesize":
+                return Recommendation(
+                    preferred_vendor_id="v1",
+                    rationale="Supported fit.",
+                    finding_refs=["v1/r1"],
+                    tradeoffs=[
+                        ReportPoint(text="Self-hosting is verified.", finding_refs=["v1/r1"]),
+                        ReportPoint(text="Invented claim.", finding_refs=["v9/r9"]),
+                    ],
+                    risks=[ReportPoint(text="No citation.", finding_refs=[])],
+                ), {}
+            return await super().generate(task, data, schema)
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []}, context=ResearchContext(WithPoints(), Sources())
+        )
+        report = result["report"]
+        assert [p.text for p in report.recommendation.tradeoffs] == ["Self-hosting is verified."]
+        assert report.recommendation.risks == []
+        assert any("2 tradeoff, risk or decision-change" in item for item in report.limitations)
+
+    asyncio.run(run())
+
+
+def test_an_abstention_lists_the_evidence_that_would_change_it():
+    class FailedSources(Sources):
+        async def fetch(self, url, name):
+            raise ValueError("blocked")
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []},
+            context=ResearchContext(Model(), FailedSources()),
+        )
+        report = result["report"]
+        assert report.decision == "abstain"
+        assert len(report.unknowns) == 2
+        points = report.recommendation.would_change
+        assert [p.finding_refs for p in points] == [["v1/r1"], ["v2/r1"]]
+        assert all(p.text.startswith("Verified evidence for") for p in points)
+
+    asyncio.run(run())

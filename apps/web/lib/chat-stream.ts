@@ -1,6 +1,7 @@
 export type Message = { role: "user" | "assistant"; content: string };
 export type Intake = { brief_id: string; report_id?: string | null;
   phase: "awaiting_confirmation" | "execution_blocked" | "research_ready" | "report_review" | "completed" };
+export type ReportPoint = { text: string; finding_refs: string[] };
 export type EvidenceReport = {
   research_status?: "complete" | "incomplete";
   id: string; brief_id: string; review_status: "pending" | "accepted";
@@ -11,7 +12,12 @@ export type EvidenceReport = {
   findings: { vendor_id: string; requirement_id: string; claim: string;
     verdict: "met" | "unmet" | "unknown" | "conflicting"; evidence_ids: string[];
     verification_status: string; verifier_reason: string; confidence: string }[];
-  recommendation: { preferred_vendor_id: string | null; rationale: string; finding_refs: string[] };
+  recommendation: { preferred_vendor_id: string | null; rationale: string; finding_refs: string[];
+    tradeoffs?: ReportPoint[]; risks?: ReportPoint[]; would_change?: ReportPoint[] };
+  decision?: "recommend" | "conditional" | "abstain";
+  conditions?: string[];
+  unknowns?: { vendor_id: string; requirement_id: string; verdict: "unknown" | "conflicting"; reason: string }[];
+  sources?: { url: string; vendor_id: string; source_type: string; retrieved_at: string; evidence_ids: string[] }[];
   limitations: string[];
   context?: string[];
   budget_cap_usd?: number | null;

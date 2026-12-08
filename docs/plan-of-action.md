@@ -24,6 +24,27 @@ Rule (Agents.md, "Check before you build"): before writing code, check what Lang
 
 Findings that change the roadmap: the researcher loop and context handling should be spiked against `create_agent` first; reliability primitives replace our hand-written guards; prompt caching is a cost lever we are currently defeating; task budgets are not available on Bedrock.
 
+### Report writer (2026-12-08)
+
+Check before build: the report needs no new framework. Structured model output through the
+provider adapters (`output_config.format` on Bedrock, strict JSON schema on Groq) and the
+existing independent check (`verify_recommendation`) are adopted unchanged. What is built is
+plain code, because the project rules keep arithmetic and derivations out of the model.
+
+- Model proposes (`agents/writer.py`): the choice or abstention, a rationale, and three lists:
+  tradeoffs, risks, and evidence that would change the decision. Each item cites findings as
+  vendor_id/requirement_id. An item with no real citation is dropped and the report says so.
+  The verifier now sees every cited finding, including those behind the lists.
+- Code derives (`domain/report.py`): `decision` (recommend, conditional or abstain),
+  `conditions` (stated needs of the chosen vendor not yet verified as met), `unknowns`
+  (unknown or conflicting cells with the verifier's reason), `sources` (one entry per vendor
+  and page, with every evidence id), and the hard-constraint gaps appended to "what would
+  change this decision". Eligibility for a choice is unchanged: every hard constraint met.
+- Contract: new fields on `Report` all default, so stored reports still load. Prompt version is
+  evidence-research-v6. The report page shows the decision, conditions, the three lists,
+  unknowns and sources.
+- Not done yet: an eval that compares report quality across prompt versions (plan step 6).
+
 ### Verifier-to-lead gap loop (2026-12-08)
 
 Built on LangGraph's documented evaluator-optimizer pattern (a conditional edge off `verify`, `Send` for focused follow-ups, a reducer that replaces a candidate's bundle); the gap decisions and the no-progress stop are ours because nothing documents them. After verification, a gap is a requirement cell still `unknown` on a candidate whose sources were verified (the computed spending requirement is excluded). The lead (one structured model call per round, `review`) chooses `retry` with a new search angle or `accept_unknown` per gap, seeing the earlier claim, the verifier's reason, queries tried and pages read. Retries run the same researcher agent on its existing workspace, restricted to the unresolved requirements; only changed findings are re-verified (a cache keyed by the exact cited passages). The loop stops for any of three independent reasons: nothing unresolved, `max_gap_rounds` (2), or a round that resolved no cell. A failed review is skipped through an error handler. Cost per round is one lead call, the follow-up agent steps and a verifier call for changed findings only.
