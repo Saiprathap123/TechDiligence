@@ -374,3 +374,30 @@ def test_redirects_are_not_followed_without_a_verified_domain_and_loops_stop(mon
     )
     with pytest.raises(ValueError, match="Too many redirects"):
         fetch_page("https://example.com/a", "example.com")
+
+
+def test_a_search_rate_limit_is_reported_as_such_even_inside_an_exception_group():
+    from vendor_intelligence.research_sources import SearchUnavailable, search_failure
+
+    class MCPError(Exception):
+        pass
+
+    limited = ExceptionGroup(
+        "unhandled errors in a TaskGroup",
+        [MCPError("You've hit Exa's free MCP rate limit. Create a free Exa account.")],
+    )
+    failure = search_failure(limited)
+    assert isinstance(failure, SearchUnavailable) and isinstance(failure, ValueError)
+    assert "rate limit" in str(failure) and "EXA_API_KEY" in str(failure)
+    assert "timed out" in str(search_failure(TimeoutError()))
+    assert "unavailable" in str(search_failure(RuntimeError("boom")))
+    assert "boom" not in str(search_failure(RuntimeError("boom")))  # no raw provider text
+
+
+def test_the_exa_key_comes_from_the_environment_and_goes_in_a_header(monkeypatch):
+    from vendor_intelligence.research_sources import exa_headers
+
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    assert exa_headers() == {}
+    monkeypatch.setenv("EXA_API_KEY", "  secret-key  ")
+    assert exa_headers() == {"Authorization": "Bearer secret-key"}

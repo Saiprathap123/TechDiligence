@@ -52,6 +52,11 @@ class ScriptedResearcher:
                 else ("finish", {})
             )
         else:
+            focus = []
+            if "Unresolved focus" in task:
+                section = task.split("Unresolved focus", 1)[1]
+                focus = re.findall(r"^- (\S+): ", section, re.M)
+                requirements = [item for item in requirements if item["id"] in focus]
             wanted = self.findings_for(vendor_id, requirements)
             todo = [f for f in wanted if f["requirement_id"] not in recorded]
             plans = self.plans_for(vendor_id, requirements)
@@ -112,6 +117,21 @@ class SyntheticResearchModel(ScriptedResearcher):
                         reason="Supported." if data["vendor_id"] == "v1" else "Unsupported claim.",
                     )
                     for item in data["requirements"]
+                ]
+            )
+        elif task == "review":
+            from vendor_intelligence.research_contracts import FollowUp, GapReview
+
+            value = GapReview(
+                decisions=[
+                    FollowUp(
+                        vendor_id=item["vendor_id"],
+                        requirement_id=item["requirement_id"],
+                        action="accept_unknown",
+                        angle="",
+                        reason="Synthetic: accept.",
+                    )
+                    for item in data["gaps"]
                 ]
             )
         elif task == "extract_usage":

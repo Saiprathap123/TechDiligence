@@ -36,6 +36,8 @@ from vendor_intelligence.research_contracts import (
     CostEstimate,
     Evidence,
     Finding,
+    FollowUp,
+    GapReview,
     Recommendation,
     Report,
     Requirement,
@@ -53,7 +55,7 @@ from vendor_intelligence.researcher_agent import (
 )
 
 T = TypeVar("T", bound=BaseModel)
-PROMPT_VERSION = "evidence-research-v4"
+PROMPT_VERSION = "evidence-research-v5"
 PROMPTS = {
     "plan": """You lead a technical vendor assessment. Plan the candidate research.
 Use the confirmed brief only. Keep explicitly named candidates (2-5); when none
@@ -107,6 +109,9 @@ Cite every passage that states a number, unit definition or limit for the plan, 
 the page that defines the vendor's billable unit. Set max_units only when a hard usage
 cap is stated. Never calculate: the application computes the cost and sets that
 requirement's verdict.
+In a follow-up round the task names an Unresolved focus: work only on those requirements,
+reuse the pages already loaded, try a different angle than the earlier attempt, and
+re-record each focus requirement (unknown is valid when the official sources do not say).
 Rules: evaluate THIS candidate only; other products in the context are alternatives,
 not a requirement that this product documents them. Missing evidence is unknown, never
 unmet; unmet needs affirmative evidence of absence or failure. Preserve edition,
@@ -116,6 +121,15 @@ marketing language; self-hostable does not mean free to run. conflicting needs p
 from two pages that disagree. Keep claims to one factual sentence. Never invent URLs,
 dates, quotes, numbers or capabilities. Each message lists what you recorded; re-record a
 requirement to improve it.""",
+    "review": """You are the lead agent reviewing research that verification could not
+confirm. For each gap decide: retry, or accept_unknown. Retry only when a different search
+angle could plausibly surface an official statement: name the concrete new angle (a page
+type, product feature name, documentation area or search wording) and make it different
+from queries_tried and pages_read. Accept unknown when the vendor's official documentation
+evidently does not state it (measured production performance, benchmarks, private or
+contractual terms), when the earlier attempt already covered the obvious official pages, or
+when the requirement is subjective. You only direct the research; never state vendor facts.
+Return exactly one decision per gap, using its vendor_id and requirement_id.""",
     "extract_usage": """Extract the buyer's own usage numbers and spending limit from the
 requirements and buyer_context. Use only numbers the buyer stated; every factor quote
 must be copied exactly from the supplied text. Express each countable quantity (traces,
@@ -249,6 +263,11 @@ class ResearchContext:
     # Each researcher's working state by candidate id, so a failed or timed-out researcher's
     # partial findings can still be recovered by its error handler.
     workspaces: dict[str, Workspace] = field(default_factory=dict)
+    # Verified findings by (candidate, requirement) with the evidence signature they were
+    # verified for, so a follow-up round re-verifies only what changed.
+    verified: dict[tuple[str, str], tuple[tuple[Any, ...], Finding]] = field(
+        default_factory=dict
+    )
 
     async def _routed(
         self,
@@ -331,18 +350,61 @@ class Bundle:
     plans: list[tuple[PricePlan, list[str]]] = field(default_factory=list)
 
 
+def merge_bundles(left: list[Bundle], right: list[Bundle]) -> list[Bundle]:
+    """A follow-up replaces a candidate's bundle; it never adds a second one."""
+    merged = {item.candidate.id: item for item in left}
+    merged.update({item.candidate.id: item for item in right})
+    return list(merged.values())
+
+
 class ResearchState(TypedDict, total=False):
     intake: IntakeState
     requirements: list[Requirement]
     plan: ResearchPlan
     candidate: Candidate
-    bundles: Annotated[list[Bundle], operator.add]
+    bundles: Annotated[list[Bundle], merge_bundles]
     findings: list[Finding]
     report: Report
     context: list[str]
     scenario: UsageScenario | None
     estimates: list[CostEstimate]
-    notes: list[str]
+    notes: Annotated[list[str], operator.add]
+    # Gap loop: cells still unresolved after the latest verification, the ones before the
+    # last follow-up, the lead's decisions, and the number of follow-up rounds dispatched.
+    unresolved: list[str]
+    prior_unresolved: list[str]
+    follow_ups: list[FollowUp]
+    round: int
+    focus: dict[str, str]
+
+
+@dataclass(frozen=True)
+class Gap:
+    vendor_id: str
+    requirement_id: str
+    claim: str
+    reason: str
+
+
+def find_gaps(
+    findings: list[Finding],
+    requirements: list[Requirement],
+    bundles: list[Bundle],
+    scenario: UsageScenario | None,
+) -> list[Gap]:
+    """Requirement cells still unknown on a candidate that has sources worth searching.
+    The spending requirement is excluded: the application computes it from prices."""
+    computed = scenario.budget_requirement_id if scenario else None
+    known = {item.id for item in requirements}
+    searchable = {item.candidate.id for item in bundles if item.pages}
+    return [
+        Gap(item.vendor_id, item.requirement_id, item.claim, item.verifier_reason)
+        for item in findings
+        if item.verdict == "unknown"
+        and item.requirement_id in known
+        and item.requirement_id != computed
+        and item.vendor_id in searchable
+    ]
 
 
 def stage(message: str) -> None:
@@ -453,6 +515,7 @@ async def researcher(state: ResearchState, runtime: Runtime[ResearchContext]) ->
     candidate = state["candidate"]
     stage(f"Researching {candidate.name}: starting research agent")
     workspace = runtime.context.workspaces.setdefault(candidate.id, Workspace())
+    workspace.touched.clear()
     writer = get_stream_writer()
     scenario = state.get("scenario")
     quantities, usage_notes = monthly_quantities(scenario) if scenario else ({}, {})
@@ -476,6 +539,8 @@ async def researcher(state: ResearchState, runtime: Runtime[ResearchContext]) ->
             "usage_lines": usage_lines,
             "drivers": list(quantities),
             "computed_requirement_id": scenario.budget_requirement_id if scenario else None,
+            "focus": state.get("focus", {}),
+            "round": state.get("round", 0),
             "steps": 0,
             "status": "running",
         },
@@ -509,13 +574,17 @@ def researcher_failed(
 def finish_bundle(candidate: Candidate, workspace: Workspace, context: ResearchContext) -> Bundle:
     domain = getattr(context.sources, "verified_domains", {}).get(candidate.vendor.casefold())
     if domain:
-        workspace.notes.append(
+        note = (
             f"{candidate.name}: official source verified automatically as {domain}; "
             "confirm this is the vendor's own domain."
         )
+        if note not in workspace.notes:
+            workspace.notes.append(note)
     if not workspace.store.pages and not workspace.limitations:
+        reason = getattr(context.sources, "identity_errors", {}).get(candidate.vendor.casefold())
         workspace.limitations.append(
             f"{candidate.name}: no official source could be verified; findings remain unknown."
+            + (f" {reason}" if reason else "")
         )
     return assemble_bundle(candidate, workspace)
 
@@ -588,19 +657,45 @@ def surrounding_text(bundle: Bundle, item: Evidence) -> str:
     return page.text[start : item.excerpt_start + len(item.supporting_excerpt) + 600]
 
 
+def finding_signature(bundle: Bundle, finding: Finding) -> tuple[Any, ...]:
+    """What a finding rests on: its claim, verdict and the exact source passages cited."""
+    by_id = {item.id: item for item in bundle.evidence}
+    cited = sorted(
+        (by_id[ref].source_url, by_id[ref].excerpt_start or 0)
+        for ref in finding.evidence_ids
+        if ref in by_id
+    )
+    return (finding.claim, finding.verdict, tuple(cited))
+
+
 async def verify(state: ResearchState, runtime: Runtime[ResearchContext]) -> dict[str, Any]:
+    cache = runtime.context.verified
+
     async def one(bundle: Bundle) -> list[Finding]:
-        stage(f"Verifier: checking {bundle.candidate.name} against its sources")
+        reused: list[Finding] = []
+        fresh: list[tuple[Finding, tuple[Any, ...]]] = []
+        for finding in bundle.findings:
+            signature = finding_signature(bundle, finding)
+            cached = cache.get((finding.vendor_id, finding.requirement_id))
+            if cached and cached[0] == signature:
+                reused.append(cached[1])
+            else:
+                fresh.append((finding, signature))
+        if fresh:
+            stage(f"Verifier: checking {bundle.candidate.name} against its sources")
         checks = {}
+        completed = False
         unavailable_reason = "The verifier did not return a check for this requirement."
-        if bundle.findings:
+        if fresh:
+            cited = {ref for finding, _ in fresh for ref in finding.evidence_ids}
+            evidence = [item for item in bundle.evidence if item.id in cited]
             try:
                 result = await runtime.context.call(
                     "verify",
                     {
                         "vendor_id": bundle.candidate.id,
                         "requirements": [item.model_dump() for item in state["requirements"]],
-                        "findings": [item.model_dump() for item in bundle.findings],
+                        "findings": [finding.model_dump() for finding, _ in fresh],
                         "evidence": [
                             {
                                 "id": item.id,
@@ -609,11 +704,11 @@ async def verify(state: ResearchState, runtime: Runtime[ResearchContext]) -> dic
                                 "excerpt_start": item.excerpt_start,
                                 "supporting_excerpt": item.supporting_excerpt,
                             }
-                            for item in bundle.evidence
+                            for item in evidence
                         ],
                         "source_context": [
                             {"evidence_id": item.id, "text": surrounding_text(bundle, item)}
-                            for item in bundle.evidence
+                            for item in evidence
                         ],
                     },
                     Verifications,
@@ -622,6 +717,7 @@ async def verify(state: ResearchState, runtime: Runtime[ResearchContext]) -> dic
                     if check.requirement_id in checks:
                         raise ValueError("Repeated verifier reference")
                     checks[check.requirement_id] = check
+                completed = True
             except Exception as error:
                 unavailable_reason = failure_reason(error)
                 if runtime.context.quota_exhausted:
@@ -631,14 +727,17 @@ async def verify(state: ResearchState, runtime: Runtime[ResearchContext]) -> dic
                 )
                 checks = {}
         rows = []
-        for finding in bundle.findings:
+        for finding, signature in fresh:
             verdict_check = checks.get(finding.requirement_id)
             finding.verification_status = (
                 "supported" if verdict_check and verdict_check.supported else "rejected"
             )
             finding.verifier_reason = verdict_check.reason if verdict_check else unavailable_reason
-            rows.append(check_finding(finding, bundle.evidence))
-        return rows
+            checked = check_finding(finding, bundle.evidence)
+            rows.append(checked)
+            if completed:  # a failed verifier call is retried next round, not remembered
+                cache[(finding.vendor_id, finding.requirement_id)] = (signature, checked)
+        return reused + rows
 
     groups = await asyncio.gather(*(one(bundle) for bundle in state["bundles"]))
     matrix = complete_matrix(
@@ -646,7 +745,118 @@ async def verify(state: ResearchState, runtime: Runtime[ResearchContext]) -> dic
         [item.id for item in state["plan"].candidates],
         [finding for group in groups for finding in group],
     )
-    return {"findings": matrix}
+    gaps = find_gaps(matrix, state["requirements"], state["bundles"], state.get("scenario"))
+    return {
+        "findings": matrix,
+        "unresolved": [f"{gap.vendor_id}/{gap.requirement_id}" for gap in gaps],
+    }
+
+
+def after_verify(state: ResearchState) -> str:
+    """Loop back for follow-up research while it can still help, and stop for any of three
+    independent reasons: nothing unresolved, the round limit, or a round that made no progress."""
+    unresolved = state.get("unresolved", [])
+    rounds = state.get("round", 0)
+    if not unresolved or rounds >= LIMITS.max_gap_rounds:
+        return "price"
+    if rounds > 0 and len(unresolved) >= len(state.get("prior_unresolved", [])):
+        return "price"
+    return "review"
+
+
+async def review(state: ResearchState, runtime: Runtime[ResearchContext]) -> dict[str, Any]:
+    """The lead agent decides which unresolved requirements deserve another, different look."""
+    gaps = find_gaps(
+        state["findings"], state["requirements"], state["bundles"], state.get("scenario")
+    )
+    stage(f"Lead agent: {len(gaps)} requirement(s) unresolved; deciding on follow-up research")
+    requirement = {item.id: item for item in state["requirements"]}
+    vendor = {item.id: item for item in state["plan"].candidates}
+    details = []
+    for gap in gaps:
+        workspace = runtime.context.workspaces.get(gap.vendor_id, Workspace())
+        details.append(
+            {
+                "vendor_id": gap.vendor_id,
+                "vendor": vendor[gap.vendor_id].name,
+                "requirement_id": gap.requirement_id,
+                "requirement": requirement[gap.requirement_id].text,
+                "kind": requirement[gap.requirement_id].kind,
+                "earlier_claim": gap.claim,
+                "verifier_reason": gap.reason,
+                "queries_tried": [
+                    line.split(". ", 1)[-1]
+                    for line in workspace.progress
+                    if ". search_web" in line
+                ],
+                "pages_read": [page.url for page in workspace.store.pages.values()],
+            }
+        )
+    decided = await runtime.context.call(
+        "review", {"round": state.get("round", 0) + 1, "gaps": details}, GapReview
+    )
+    allowed = {(gap.vendor_id, gap.requirement_id) for gap in gaps}
+    follow_ups: list[FollowUp] = []
+    seen: set[tuple[str, str]] = set()
+    for decision in decided.decisions:
+        key = (decision.vendor_id, decision.requirement_id)
+        if (
+            decision.action == "retry"
+            and key in allowed
+            and key not in seen
+            and decision.angle.strip()
+        ):
+            follow_ups.append(decision)
+            seen.add(key)
+    update: dict[str, Any] = {
+        "follow_ups": follow_ups,
+        "prior_unresolved": state.get("unresolved", []),
+    }
+    if follow_ups:
+        update["round"] = state.get("round", 0) + 1
+    return update
+
+
+def review_failed(state: ResearchState, error: NodeError) -> Command[Any]:
+    """The review is an add-on: if it fails, research simply stops where it is."""
+    cause = error.error
+    detail = str(cause)[:100] if type(cause) is ValueError else type(cause).__name__
+    return Command(
+        update={"follow_ups": [], "notes": [f"Follow-up research was skipped ({detail})."]},
+        goto="price",
+    )
+
+
+def after_review(state: ResearchState) -> str | list[Send]:
+    follow_ups = state.get("follow_ups", [])
+    if not follow_ups:
+        return "price"
+    candidates = {item.id: item for item in state["plan"].candidates}
+    findings = {(item.vendor_id, item.requirement_id): item for item in state["findings"]}
+    focus: dict[str, dict[str, str]] = {}
+    for item in follow_ups:
+        earlier = findings[(item.vendor_id, item.requirement_id)]
+        focus.setdefault(item.vendor_id, {})[item.requirement_id] = (
+            f"{item.angle} (earlier result: {earlier.claim}; verifier: {earlier.verifier_reason})"
+        )
+    stage(
+        f"Lead agent: dispatching follow-up research for {len(follow_ups)} requirement(s) "
+        f"across {len(focus)} candidate(s)"
+    )
+    return [
+        Send(
+            "research",
+            {
+                "candidate": candidates[vendor_id],
+                "requirements": state["requirements"],
+                "context": state.get("context", []),
+                "scenario": state.get("scenario"),
+                "focus": hints,
+                "round": state.get("round", 1),
+            },
+        )
+        for vendor_id, hints in focus.items()
+    ]
 
 
 def price_failed(state: ResearchState, error: NodeError) -> Command[Any]:
@@ -841,6 +1051,12 @@ async def synthesize(state: ResearchState, runtime: Runtime[ResearchContext]) ->
     )
     limitations.extend(notes)
     limitations.extend(state.get("notes", []))
+    rounds = state.get("round", 0)
+    if rounds:
+        limitations.append(
+            f"Follow-up research ran {rounds} round(s); {len(state.get('unresolved', []))} "
+            "requirement(s) remained unresolved after the last verification."
+        )
     scenario = state.get("scenario")
     report = Report(
         id=uuid4(),
@@ -855,6 +1071,7 @@ async def synthesize(state: ResearchState, runtime: Runtime[ResearchContext]) ->
         if (any(bundle.limitations for bundle in state["bundles"]) or not usable)
         else "complete",
         context=state.get("context", []),
+        follow_up_rounds=rounds,
         cost_estimates=state.get("estimates", []),
         budget_cap_usd=scenario.budget_cap_usd_per_month if scenario else None,
     )
@@ -880,12 +1097,14 @@ def build_research_graph(
         else None,
     )
     builder.add_node("verify", verify)
+    builder.add_node("review", review, error_handler=review_failed)
     builder.add_node("price", price, error_handler=price_failed)
     builder.add_node("synthesize", synthesize)
     builder.add_edge(START, "lead")
     builder.add_conditional_edges("lead", distribute, ["research"])
     builder.add_edge("research", "verify")
-    builder.add_edge("verify", "price")
+    builder.add_conditional_edges("verify", after_verify, ["review", "price"])
+    builder.add_conditional_edges("review", after_review, ["research", "price"])
     builder.add_edge("price", "synthesize")
     builder.add_edge("synthesize", END)
     return builder.compile()

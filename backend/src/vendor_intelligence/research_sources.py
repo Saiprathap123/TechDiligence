@@ -28,6 +28,7 @@ class Limits:
     """Termination and safety guards only; nothing here restricts what agents may research."""
 
     agent_max_steps: int = 80  # per researcher: the loop must be able to stop
+    max_gap_rounds: int = 2  # follow-up rounds after the first verification: must be able to stop
     timeout_seconds: int = int(os.environ.get("RESEARCH_TIMEOUT_SECONDS", "3600"))  # hang guard
     page_timeout_seconds: int = 8  # per page request
     researcher_idle_timeout_seconds: int = 300  # no activity at all in a researcher
@@ -54,6 +55,35 @@ GITHUB_RESERVED = {
     "enterprise", "settings", "explore", "collections", "events", "customer-stories", "readme",
 }
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?")
+
+
+class SearchUnavailable(ValueError):
+    """The search service failed. Its message is written for the user and is safe to show."""
+
+
+def exa_headers() -> dict[str, str]:
+    """Optional Exa API key (a free account) for your own allowance; sent as a header,
+    never in the URL, and only to the fixed Exa endpoint."""
+    key = os.environ.get("EXA_API_KEY", "").strip()
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+def search_failure(error: BaseException) -> SearchUnavailable:
+    """Turn whatever the MCP client raised, often nested in an exception group, into a
+    plain statement of what went wrong, without raw provider text."""
+    inner = error
+    while isinstance(inner, BaseExceptionGroup) and inner.exceptions:
+        inner = inner.exceptions[0]
+    if isinstance(inner, SearchUnavailable):
+        return inner
+    if isinstance(inner, TimeoutError):
+        return SearchUnavailable("The search service timed out.")
+    if "rate limit" in str(inner).casefold():
+        return SearchUnavailable(
+            "The search service's free rate limit was reached; set EXA_API_KEY "
+            "(a free Exa account) for your own allowance."
+        )
+    return SearchUnavailable("The search service is unavailable.")
 
 
 def host_belongs(domain: str, host: str) -> bool:
@@ -460,40 +490,49 @@ class ResearchSources:
 
     def __init__(self) -> None:
         self._domains: dict[str, str | None] = {}
+        self.identity_errors: dict[str, str] = {}
 
     async def _exa(self, query: str) -> list[str]:
-        # Fixed endpoint; no client/user credentials are ever forwarded. No sampling,
-        # elicitation, roots, arbitrary tools, or model-followed tool descriptions.
-        async with (
-            asyncio.timeout(25),
-            httpx2.AsyncClient(
-                timeout=httpx2.Timeout(15),
-                follow_redirects=False,
-                trust_env=False,
-            ) as http,
-        ):
-            transport = streamable_http_client(
-                EXA_ENDPOINT,
-                http_client=http,
-                max_sse_event_size=64000,
-            )
-            async with Client(transport, read_timeout_seconds=20) as client:
-                result = await client.call_tool(
-                    "web_search_exa",
-                    {
-                        "query": query,
-                        "numResults": 5,
-                        "objective": "Find official product documentation, pricing, deployment and "
-                        "security pages. Return their source URLs. Exclude community opinions.",
-                    },
+        # Fixed endpoint. Only our own optional Exa key is ever sent, as a header; no user
+        # credentials are forwarded. No sampling, elicitation, roots, arbitrary tools, or
+        # model-followed tool descriptions.
+        try:
+            async with (
+                asyncio.timeout(25),
+                httpx2.AsyncClient(
+                    timeout=httpx2.Timeout(15),
+                    follow_redirects=False,
+                    trust_env=False,
+                    headers=exa_headers(),
+                ) as http,
+            ):
+                transport = streamable_http_client(
+                    EXA_ENDPOINT,
+                    http_client=http,
+                    max_sse_event_size=64000,
                 )
-                if result.is_error:
-                    raise ValueError("Search tool unavailable or free quota exhausted")
-                text = "\n".join(block.text for block in result.content if block.type == "text")
-                if len(text) > 60000:
-                    raise ValueError("Search response exceeds limit")
-                urls = re.findall(r"(?m)^URL: (https://[^\s]+)", text)
-                return list(dict.fromkeys(urls))[:5]
+                async with Client(transport, read_timeout_seconds=20) as client:
+                    result = await client.call_tool(
+                        "web_search_exa",
+                        {
+                            "query": query,
+                            "numResults": 5,
+                            "objective": "Find official product documentation, pricing, "
+                            "deployment and security pages. Return their source URLs. "
+                            "Exclude community opinions.",
+                        },
+                    )
+                    if result.is_error:
+                        raise SearchUnavailable("The search service reported an error.")
+                    text = "\n".join(
+                        block.text for block in result.content if block.type == "text"
+                    )
+                    if len(text) > 60000:
+                        raise SearchUnavailable("The search response was too large.")
+                    urls = re.findall(r"(?m)^URL: (https://[^\s]+)", text)
+                    return list(dict.fromkeys(urls))[:5]
+        except Exception as error:
+            raise search_failure(error) from None
 
     @property
     def verified_domains(self) -> dict[str, str]:
@@ -510,8 +549,10 @@ class ResearchSources:
                     self._domains[key] = await asyncio.to_thread(
                         verify_official_domain, candidate, urls
                     )
-            except Exception:
+            except Exception as error:
                 self._domains[key] = None
+                if isinstance(error, SearchUnavailable):
+                    self.identity_errors[key] = str(error)
         return self._domains[key]
 
     async def search(self, query: str, candidate: str | None = None) -> list[str]:
@@ -521,6 +562,8 @@ class ResearchSources:
         if candidate is not None:
             domain = await self.official_domain(candidate)
             if domain is None:
+                if candidate.casefold() in self.identity_errors:
+                    raise SearchUnavailable(self.identity_errors[candidate.casefold()])
                 return []
             restriction = f"site:{domain}"
             query = f"{query[: 299 - len(restriction)]} {restriction}"

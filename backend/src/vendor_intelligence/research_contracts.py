@@ -123,6 +123,24 @@ class SynthesisCheck(StrictModel):
     reason: str = Field(min_length=1, max_length=350)
 
 
+class FollowUp(StrictModel):
+    """The lead's decision about one unresolved requirement of one candidate."""
+
+    vendor_id: str = Field(max_length=40)
+    requirement_id: str = Field(max_length=40)
+    action: Literal["retry", "accept_unknown"]
+    angle: str = Field(
+        max_length=300,
+        description="For retry: a concrete new source or search angle, different from what "
+        "was already tried. Empty when accepting unknown.",
+    )
+    reason: str = Field(min_length=1, max_length=200)
+
+
+class GapReview(StrictModel):
+    decisions: list[FollowUp] = Field(max_length=40)
+
+
 class CostEstimate(StrictModel):
     """One priced plan for the buyer's stated volume; every number is computed by code."""
 
@@ -148,6 +166,7 @@ class Report(StrictModel):
     review_status: Literal["pending", "accepted"] = "pending"
     research_status: Literal["complete", "incomplete"] = "complete"
     context: list[str] = Field(default_factory=list)
+    follow_up_rounds: int = 0
     cost_estimates: list[CostEstimate] = Field(default_factory=list)
     budget_cap_usd: float | None = None
 

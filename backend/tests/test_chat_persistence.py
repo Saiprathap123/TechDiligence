@@ -149,10 +149,10 @@ def test_review_state_survives_reload_and_replay_returns_its_original_version(cl
         assert session.scalar(select(Conversation)).intake["phase"] == "completed"
         runs = session.scalars(select(ChatRun)).all()
         research_run = next(item for item in runs if item.report)
-        # 16 routed calls (plan, usage extraction because the brief states a number,
-        # 2 x 5 agent steps, 2 verify, synthesize, check), each recorded as started +
-        # completed.
-        assert len(research_run.steps) == 32
+        # 17 routed calls (plan, usage extraction because the brief states a number,
+        # 2 x 5 agent steps, 2 verify, the lead's review of the one unresolved cell, synthesize,
+        # check), each recorded as started + completed.
+        assert len(research_run.steps) == 34
         assert all(
             item["selected_provider"] == "synthetic"
             for item in research_run.steps
