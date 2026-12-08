@@ -29,6 +29,17 @@ production-grade technology decision report.
 Agents decide what to do. Code guarantees the contracts: schemas, evidence integrity,
 tool permissions and safety. Add a role when it has a job; do not add one for show.
 
+## Check before you build
+Before writing code for any capability, first check whether a framework, provider or
+well-known project we already depend on has solved it: the official docs and changelogs
+of LangGraph/LangChain, the Claude API and Bedrock, Groq, Langfuse and the MCP SDK, and
+established open-source agents. Prefer an existing feature over custom code, and never
+steer the model with a prompt or a hard-coded ceiling where a platform feature exists
+(task budgets, context editing and compaction, structured outputs, effort levels,
+retries and timeouts, checkpointing). Record the result in `docs/plan-of-action.md` as
+adopt, adapt or build, with the reason for any custom code. Versions move: check the
+version we have installed against the docs before relying on a feature.
+
 ## LangGraph
 Use the real framework, following the official docs
 (https://docs.langchain.com/oss/python/langgraph/) as the source of truth. Installed:
