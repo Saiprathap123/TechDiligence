@@ -51,6 +51,32 @@ plain code, because the project rules keep arithmetic and derivations out of the
   still passes. A full run through the app with real search is not done yet.
 - Not done yet: an eval that compares report quality across prompt versions (plan step 6).
 
+### Langfuse tracing: verified and structured (2026-12-09)
+
+Already built earlier (hand-written spans for signed-in runs, usage only). Today's check
+against a real Langfuse Cloud project (SDK 4.18, server 4.95):
+- Export works. Readback was never confirmed before because Cloud removed the v3 read
+  endpoints (`/api/public/traces`, `/observations`) on 2026-11-16 and now answers 410. Use
+  `GET /api/public/v2/observations` with `traceId`, `fromStartTime` and `fields`.
+- Before: one `chat.turn` span with flat model spans; researcher tool calls untraced.
+- Now: `chat.turn` > `node.<name>` span (lead, research, verify, review, price, synthesize)
+  > model generations and `tool.<name>` spans. Every span carries `node`, `round` and, for
+  research, `candidate` as metadata. Usage and model name are on the generations. A live run
+  with synthetic content produced 32 observations, nesting depth 2, and no input or output
+  text on any of them. Guests export nothing (tested).
+
+Check before build, decision: the Langfuse LangGraph `CallbackHandler` is not adopted.
+Reason: it records each node's input and output state by default, and that state holds the
+brief and evidence excerpts, which the project keeps out of traces. The docs show masking
+only through `mask_otel_spans` and do not say that hook covers the Python handler's spans, and
+the docs describe SDK v5 while we run 4.18. The node spans above give the same grouping with
+names and counts only. Revisit when the SDK is upgraded.
+
+Not done: a Bedrock model price definition so Langfuse shows cost (usage is sent, the model
+id is not in its price list); `OTEL_SERVICE_NAME` (spans show `unknown_service:python.exe`);
+a `session_id` per conversation; the metadata also carries the SDK's own public key and
+scope fields, which are not secrets; experiments and scores for evals (plan step 6).
+
 ### Gap loop A/B and writer rejections (2026-12-09)
 
 Harness: `backend/evals/run_gap_loop_ab.py --live --case vector --rounds N` (real search, Bedrock,
