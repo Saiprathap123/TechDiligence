@@ -22,7 +22,7 @@
   ],
   "pages": {
     "LumenDB": [
-      "LumenDB security documentation. LumenDB supports SAML single sign-on on every paid plan. LumenDB offers an EU region in Frankfurt where customer data is stored and processed."
+      "LumenDB security documentation. LumenDB supports SAML single sign-on on every paid plan. LumenDB stores and processes all customer data only in the region the customer selects. Selecting the Frankfurt region keeps all customer data in the European Union."
     ],
     "QuartzDB": []
   },

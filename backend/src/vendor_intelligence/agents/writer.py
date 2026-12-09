@@ -6,6 +6,7 @@ from uuid import uuid4
 from langgraph.runtime import Runtime
 
 from vendor_intelligence.domain.contracts import (
+    Finding,
     Recommendation,
     Report,
     SynthesisCheck,
@@ -21,6 +22,58 @@ from vendor_intelligence.domain.report import (
     reference,
 )
 from vendor_intelligence.graph.state import ResearchContext, ResearchState, failure_reason, stage
+from vendor_intelligence.limits import LIMITS
+from vendor_intelligence.providers.errors import ModelRefusal
+
+
+async def propose_and_check(
+    state: ResearchState,
+    runtime: Runtime[ResearchContext],
+    by_reference: dict[str, Finding],
+    eligible: set[str],
+    problem: str | None,
+) -> tuple[Recommendation, int]:
+    """One draft of the recommendation and the independent check of it. Raises ValueError with
+    the reason when the draft cannot stand; that reason goes back to the writer on a retry."""
+    data: dict[str, Any] = {
+        "requirements": [item.model_dump() for item in state["requirements"]],
+        "candidates": [item.model_dump() for item in state["plan"].candidates],
+        "findings": [item.model_dump() for item in state["findings"]],
+    }
+    if problem:
+        data["feedback"] = {"your_previous_answer_was_rejected_because": problem}
+    proposal = await runtime.context.call("synthesize", data, Recommendation)
+    if not proposal.finding_refs or any(key not in by_reference for key in proposal.finding_refs):
+        raise ValueError("Recommendation has unsupported references")
+    known = set(by_reference)
+    tradeoffs, dropped_a = keep_supported_points(proposal.tradeoffs, known)
+    risks, dropped_b = keep_supported_points(proposal.risks, known)
+    would_change, dropped_c = keep_supported_points(proposal.would_change, known)
+    proposal = proposal.model_copy(
+        update={"tradeoffs": tradeoffs, "risks": risks, "would_change": would_change}
+    )
+    cited = sorted(
+        {
+            *proposal.finding_refs,
+            *(key for point in [*tradeoffs, *risks, *would_change] for key in point.finding_refs),
+        }
+    )
+    chosen = proposal.preferred_vendor_id
+    if chosen is not None and chosen not in eligible:
+        raise ValueError("Unresolved hard constraints prevent a choice")
+    checked = await runtime.context.call(
+        "verify_recommendation",
+        {
+            "recommendation": proposal.model_dump(),
+            "candidates": [item.model_dump() for item in state["plan"].candidates],
+            "requirements": [item.model_dump() for item in state["requirements"]],
+            "referenced_findings": [by_reference[key].model_dump() for key in cited],
+        },
+        SynthesisCheck,
+    )
+    if not checked.faithful:
+        raise ValueError(f"Recommendation adds unsupported assertions: {checked.reason}")
+    return proposal, dropped_a + dropped_b + dropped_c
 
 
 async def synthesize(state: ResearchState, runtime: Runtime[ResearchContext]) -> dict[str, Any]:
@@ -49,65 +102,37 @@ async def synthesize(state: ResearchState, runtime: Runtime[ResearchContext]) ->
             blocking_gaps(state["plan"].candidates, state["requirements"], state["findings"])
         )
     if usable and eligible:
-        try:
-            proposal = await runtime.context.call(
-                "synthesize",
-                {
-                    "requirements": [item.model_dump() for item in state["requirements"]],
-                    "candidates": [item.model_dump() for item in state["plan"].candidates],
-                    "findings": [item.model_dump() for item in state["findings"]],
-                },
-                Recommendation,
-            )
-            if not proposal.finding_refs or any(
-                key not in by_reference for key in proposal.finding_refs
-            ):
-                raise ValueError("Recommendation has unsupported references")
-            known = set(by_reference)
-            tradeoffs, dropped_a = keep_supported_points(proposal.tradeoffs, known)
-            risks, dropped_b = keep_supported_points(proposal.risks, known)
-            would_change, dropped_c = keep_supported_points(proposal.would_change, known)
-            proposal = proposal.model_copy(
-                update={"tradeoffs": tradeoffs, "risks": risks, "would_change": would_change}
-            )
-            if dropped := dropped_a + dropped_b + dropped_c:
-                limitations.append(
-                    f"{dropped} tradeoff, risk or decision-change statement(s) were left out "
-                    "because they cited no verified finding."
+        problem: str | None = None
+        for attempt in range(1, LIMITS.max_synthesis_attempts + 1):
+            try:
+                proposal, dropped = await propose_and_check(
+                    state, runtime, by_reference, eligible, problem
                 )
-            cited = sorted(
-                {
-                    *proposal.finding_refs,
-                    *(
-                        key
-                        for point in [*tradeoffs, *risks, *would_change]
-                        for key in point.finding_refs
-                    ),
-                }
-            )
-            chosen = proposal.preferred_vendor_id
-            if chosen is not None and chosen not in eligible:
-                raise ValueError("Unresolved hard constraints prevent a choice")
-            checked = await runtime.context.call(
-                "verify_recommendation",
-                {
-                    "recommendation": proposal.model_dump(),
-                    "candidates": [item.model_dump() for item in state["plan"].candidates],
-                    "requirements": [item.model_dump() for item in state["requirements"]],
-                    "referenced_findings": [by_reference[key].model_dump() for key in cited],
-                },
-                SynthesisCheck,
-            )
-            if not checked.faithful:
-                raise ValueError(f"Recommendation adds unsupported assertions: {checked.reason}")
+            except Exception as error:
+                if not isinstance(error, ValueError) or isinstance(error, ModelRefusal):
+                    problem = failure_reason(error)
+                    break  # quota, timeout or provider failure: a retry would not help
+                problem = str(error)[:300] if type(error) is ValueError else failure_reason(error)
+                continue
             recommendation = proposal
             recommendation.would_change.extend(
                 blocking_gaps(state["plan"].candidates, state["requirements"], state["findings"])
             )
-        except Exception as error:
-            detail = str(error)[:300] if type(error) is ValueError else failure_reason(error)
+            if dropped:
+                limitations.append(
+                    f"{dropped} tradeoff, risk or decision-change statement(s) were left out "
+                    "because they cited no verified finding."
+                )
+            if attempt > 1:
+                limitations.append(
+                    f"The recommendation was corrected once: the first draft was rejected "
+                    f"({problem})."
+                )
+            problem = None
+            break
+        if problem is not None:
             limitations.append(
-                f"No supported synthesis was obtained ({detail}); inspect the comparison directly."
+                f"No supported synthesis was obtained ({problem}); inspect the comparison directly."
             )
     limitations.extend(
         [

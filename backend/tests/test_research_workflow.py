@@ -797,8 +797,12 @@ def test_a_researcher_that_crashes_keeps_what_it_had_already_recorded(monkeypatc
             workspace = graph_input["workspace"]
             if graph_input["candidate"].id == "v1":
                 page_id = workspace.store.add(
-                    Page("https://example.com/docs", "Self-hosting is supported.", "a" * 64,
-                         "official_documentation")
+                    Page(
+                        "https://example.com/docs",
+                        "Self-hosting is supported.",
+                        "a" * 64,
+                        "official_documentation",
+                    )
                 )
                 workspace.store.read(page_id, 0, 1)
                 workspace.ledger["r1"] = {
@@ -1137,11 +1141,16 @@ def test_gaps_exclude_the_computed_budget_requirement_and_candidates_without_sou
     with_pages = Bundle(
         Candidate(id="a", name="A", vendor="A", query="q"),
         {"p1": Page("https://a.example/x", "text", "a" * 64, "official_documentation")},
-        [], [], [],
+        [],
+        [],
+        [],
     )
     without_pages = Bundle(Candidate(id="b", name="B", vendor="B", query="q"), {}, [], [], [])
     findings = [
-        finding("a", "r1"), finding("a", "r2"), finding("b", "r1"), finding("a", "r1", "met"),
+        finding("a", "r1"),
+        finding("a", "r2"),
+        finding("b", "r1"),
+        finding("a", "r1", "met"),
     ][:3]
     gaps = find_gaps(findings, requirements, [with_pages, without_pages], scenario)
     assert [(g.vendor_id, g.requirement_id) for g in gaps] == [("a", "r1")]
@@ -1252,3 +1261,92 @@ def test_groq_strict_schemas_list_every_property_as_required():
     assert {"tradeoffs", "risks", "would_change"} <= set(schema["required"])
     point = schema["$defs"]["ReportPoint"]
     assert set(point["required"]) == set(point["properties"])
+
+
+def test_a_rejected_recommendation_is_redrafted_once_with_the_rejection_reason():
+    seen = []
+
+    class RejectsFirstDraft(Model):
+        checks = 0
+
+        async def generate(self, task, data, schema):
+            if task == "synthesize":
+                seen.append(data.get("feedback"))
+            if task == "verify_recommendation":
+                self.checks += 1
+                if self.checks == 1:
+                    return SynthesisCheck(faithful=False, reason="Claims an uncited price."), {}
+            return await super().generate(task, data, schema)
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []},
+            context=ResearchContext(RejectsFirstDraft(), Sources()),
+        )
+        report = result["report"]
+        assert report.recommendation.preferred_vendor_id == "v1"
+        assert any(
+            "corrected once" in item and "uncited price" in item for item in report.limitations
+        )
+        assert not any("No supported synthesis" in item for item in report.limitations)
+
+    asyncio.run(run())
+    assert seen[0] is None
+    assert "uncited price" in str(seen[1])
+
+
+def test_redrafting_stops_at_the_attempt_limit_and_the_report_abstains():
+    class AlwaysRejects(Model):
+        drafts = 0
+
+        async def generate(self, task, data, schema):
+            if task == "synthesize":
+                self.drafts += 1
+            if task == "verify_recommendation":
+                return SynthesisCheck(faithful=False, reason="Still unsupported."), {}
+            return await super().generate(task, data, schema)
+
+    model = AlwaysRejects()
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []}, context=ResearchContext(model, Sources())
+        )
+        report = result["report"]
+        assert report.recommendation.preferred_vendor_id is None
+        assert report.decision == "abstain"
+        assert any("No supported synthesis" in item for item in report.limitations)
+
+    asyncio.run(run())
+    assert model.drafts == 2
+
+
+def test_a_provider_failure_while_drafting_is_not_retried():
+    import httpx
+    from groq import RateLimitError
+
+    class QuotaOnSynthesis(Model):
+        drafts = 0
+
+        async def generate(self, task, data, schema):
+            if task == "synthesize":
+                self.drafts += 1
+                raise RateLimitError(
+                    "body",
+                    body=None,
+                    response=httpx.Response(
+                        429, request=httpx.Request("POST", "https://api.groq.com")
+                    ),
+                )
+            return await super().generate(task, data, schema)
+
+    model = QuotaOnSynthesis()
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []}, context=ResearchContext(model, Sources())
+        )
+        assert any("quota" in item.lower() for item in result["report"].limitations)
+
+    asyncio.run(run())
+    assert model.drafts == 1

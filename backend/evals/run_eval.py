@@ -85,9 +85,22 @@ async def run_once(case: dict[str, Any]) -> dict[str, Any]:
             "input_tokens": context.usage.get("input_tokens", 0),
             "output_tokens": context.usage.get("output_tokens", 0),
         },
+        "detail": {
+            "findings": [
+                [
+                    item.vendor_id,
+                    item.requirement_id,
+                    item.verdict,
+                    item.claim,
+                    item.verifier_reason,
+                ]
+                for item in report.findings
+            ],
+            "cost_estimates": [item.model_dump() for item in report.cost_estimates],
+        },
         "limitations": [
             item for item in report.limitations if "Documentation research" not in item
-        ][:4],
+        ],
     }
 
 
@@ -135,6 +148,11 @@ def main() -> int:
     path.write_text(json.dumps(output, indent=2), encoding="utf-8")
     print(f"{provider.provider_name} {provider.model} {PROMPT_VERSION}")
     print(table(summary))
+    for name, item in summary.items():
+        print(
+            f"{name}: confidence accuracy {item['calibration']}; "
+            f"synthesis corrected {item['synthesis_corrected']}, failed {item['synthesis_failed']}"
+        )
     print(f"saved {path}")
     return 0
 

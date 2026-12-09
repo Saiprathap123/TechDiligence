@@ -34,6 +34,7 @@ def score_cells(
     verdicts: dict[str, str] = {}
     correct = false_met = false_unmet = missed = 0
     total = 0
+    by_confidence: dict[str, list[int]] = {}
     for finding in report.findings:
         vendor = names.get(finding.vendor_id, finding.vendor_id)
         label = expected.get(vendor, {}).get(finding.requirement_id)
@@ -41,7 +42,10 @@ def score_cells(
         if label is None:
             continue
         total += 1
+        seen = by_confidence.setdefault(finding.confidence, [0, 0])
+        seen[1] += 1
         if finding.verdict == label:
+            seen[0] += 1
             correct += 1
         elif finding.verdict == "met":
             false_met += 1
@@ -57,6 +61,7 @@ def score_cells(
             "false_met": false_met,
             "false_unmet": false_unmet,
             "missed": missed,
+            "by_confidence": by_confidence,
         },
         verdicts,
     )
@@ -144,7 +149,21 @@ def consistency(runs: Sequence[Mapping[str, str]]) -> float:
 def aggregate(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Summary over repeated runs of one case. Each run carries `score` and `cost`."""
     scores = [run["score"] for run in runs]
+    calibration: dict[str, list[int]] = {}
+    for item in scores:
+        for level, (right, seen) in item["cells"]["by_confidence"].items():
+            merged = calibration.setdefault(level, [0, 0])
+            merged[0] += right
+            merged[1] += seen
     return {
+        "calibration": {level: f"{right}/{seen}" for level, (right, seen) in calibration.items()},
+        "synthesis_failed": sum(
+            any("No supported synthesis" in text for text in run.get("limitations", []))
+            for run in runs
+        ),
+        "synthesis_corrected": sum(
+            any("corrected once" in text for text in run.get("limitations", [])) for run in runs
+        ),
         "runs": len(runs),
         "accuracy": mean(item["cells"]["accuracy"] for item in scores),
         "false_met": sum(item["cells"]["false_met"] for item in scores),
