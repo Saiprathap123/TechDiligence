@@ -250,8 +250,11 @@ async def answer(state: ChatState, runtime: Runtime[ChatContext]) -> dict[str, o
         writer({"type": "delta", "text": UNVERIFIED})
         return {}
     text = f"{proposal.answer.strip()} {citation_marks(proposal, report)}".strip()
-    if proposal.kind == "not_covered" or proposal.gaps:
-        text += f"\n\nNot in this report: {'; '.join(proposal.gaps)}.\n{GAP_HINT}"
+    if proposal.gaps:
+        gaps = "; ".join(item.strip().rstrip(".") for item in proposal.gaps)
+        text += f"\n\nNot in this report: {gaps}."
+    if proposal.kind == "not_covered":
+        text += f"\n{GAP_HINT}"
     writer({"type": "delta", "text": text})
     return {}
 

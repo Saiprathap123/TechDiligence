@@ -342,3 +342,11 @@ def test_a_guest_can_ask_about_the_report_only_with_the_report_the_state_names()
     finally:
         app.dependency_overrides.pop(get_provider, None)
         app.dependency_overrides.pop(get_sources, None)
+
+
+def test_gaps_are_listed_without_doubled_periods_and_the_hint_only_follows_not_covered():
+    report = make_report()
+    partly = answer(gaps=("Pricing for self-hosting.",))
+    text, _ = ask(Provider(proposals=[partly], checks=[faithful()]), report, session(report))
+    assert text.endswith("Not in this report: Pricing for self-hosting.")
+    assert "revised comparison" not in text

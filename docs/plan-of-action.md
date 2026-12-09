@@ -51,6 +51,48 @@ plain code, because the project rules keep arithmetic and derivations out of the
   still passes. A full run through the app with real search is not done yet.
 - Not done yet: an eval that compares report quality across prompt versions (plan step 6).
 
+### Follow-up conversation and session state (2026-12-09)
+
+Problem found: once a report existed, every message went through the requirements-understanding
+step, which saw only a verdict overview and was told never to state vendor facts. It could not
+answer "why this vendor?" or "how was $45 computed?" from evidence, and at worst answered from the
+model's memory. That overview (`report_summary`) was also cut at 5,000 characters, a cap I
+introduced on 2026-12-07 with the first chat-to-research commit and missed when the other caps
+were removed; the cut could end mid-JSON.
+
+Built:
+- Grounded answer step (`answer` node in the chat graph, `domain/followup.py`): a message that is
+  a pure question about an existing report (understanding returns respond, no brief) is answered
+  from the verified report alone: claims, excerpts, costs, unknowns, earlier comparisons. The
+  answer names the findings it rests on (validated in code), passes an independent check, gets one
+  redraft with the check's reason (`max_answer_attempts`), and otherwise says it will not guess.
+  `not_covered` says what the report lacks. The model never does arithmetic: what-ifs are refused
+  and pointed to a revised comparison. A correction still revises the brief, and acceptance still
+  accepts. Replies link `[n]` to the report's numbered sources.
+- Where the report comes from: signed-in turns load the stored report for the conversation; a
+  guest's browser sends its copy, accepted only if its hash equals `report_hash` in the signed
+  state (otherwise ignored, with a plain "can't open the report" reply).
+- Session state carries a `RunSummary` per finished run (`domain/session.py`, plain code, one line
+  per cell, nothing cut to a size) instead of the truncated overview. A revised brief now keeps
+  the summaries (a fresh state used to drop them); acceptance marks the last run; the next run's
+  lead sees the previous comparison and keeps its candidates unless the new requirements call for
+  others; the report lists what changed since it (moved, new and gone cells, changed decision).
+
+Live check (Bedrock, Claude Sonnet 5.5, prompts understanding v4 and research v11, a known report):
+grounded and cited answers for "why Alpha over Beta" and "how was $45 computed", an explanation of
+`unknown` with no citations, a refusal to compute a doubled-volume cost, "does Beta support SAML"
+answered as unknown rather than absent, a question about a vendor not in the report declined
+instead of answered from memory, and a new requirement routed to the brief-revision path. The
+requirements-understanding eval still passes 4 of 4 on Groq.
+
+Not built, in order I would do them: researching something new from the chat (a focused researcher
+on the existing workspace for the added vendor or requirement, instead of a full rerun);
+deterministic cost what-ifs (recompute with a changed volume, no model arithmetic); evidence reuse
+across runs; compacting a long conversation. Known limits: the guest token still has a 32,768
+character cap and each run adds about 2 KB, so roughly fifteen runs; guests keep only the current
+report in the browser (earlier runs are summaries only); the signed-in report lookup and the new
+signed-in test need the CI database, and the `[n]` links have no browser test yet.
+
 ### Citations and downloads (2026-12-09)
 
 Check before build (Claude docs, read 2026-12-09):
