@@ -1350,3 +1350,62 @@ def test_a_provider_failure_while_drafting_is_not_retried():
 
     asyncio.run(run())
     assert model.drafts == 1
+
+
+def test_a_signed_in_run_exports_node_tool_and_model_spans_with_labels_and_no_content(
+    monkeypatch,
+):
+    from contextlib import contextmanager
+
+    for key in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL"):
+        monkeypatch.setenv(key, "synthetic")
+    spans = []
+
+    class Observation:
+        def update(self, **kwargs):
+            pass
+
+    class Client:
+        @contextmanager
+        def start_as_current_observation(self, **kwargs):
+            spans.append(kwargs)
+            yield Observation()
+
+    monkeypatch.setattr("vendor_intelligence.observability.tracing.get_client", lambda: Client())
+
+    async def run():
+        context = ResearchContext(Model(), Sources(), owner=uuid4())
+        await research_graph.ainvoke({"intake": intake(), "bundles": []}, context=context)
+
+    asyncio.run(run())
+    kinds = {(item["as_type"], item["name"].split(".", 1)[1].split(".")[0]) for item in spans}
+    assert ("span", "node") in kinds and ("tool", "tool") in kinds
+    assert ("generation", "researcher_step") in kinds
+    assert all("input" not in item and "output" not in item for item in spans)
+    nodes = {item["name"] for item in spans if item["as_type"] == "span"}
+    assert {
+        "assessment.node.lead",
+        "assessment.node.research",
+        "assessment.node.synthesize",
+    } <= nodes
+    researcher_spans = [item for item in spans if item["name"] == "assessment.node.research"]
+    assert {item["metadata"]["candidate"] for item in researcher_spans} == {"v1", "v2"}
+    steps = [item for item in spans if item["name"] == "assessment.researcher_step"]
+    assert steps and all(item["metadata"].get("candidate") in ("v1", "v2") for item in steps)
+    assert all(
+        isinstance(value, str) for item in spans for value in (item.get("metadata") or {}).values()
+    )
+
+
+def test_a_guest_run_exports_no_spans(monkeypatch):
+    def forbidden():
+        raise AssertionError("Guest export attempted")
+
+    monkeypatch.setattr("vendor_intelligence.observability.tracing.get_client", forbidden)
+
+    async def run():
+        await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []}, context=ResearchContext(Model(), Sources())
+        )
+
+    asyncio.run(run())
