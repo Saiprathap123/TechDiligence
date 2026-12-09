@@ -1,6 +1,8 @@
 export type Message = { role: "user" | "assistant"; content: string };
 export type Intake = { brief_id: string; report_id?: string | null;
   phase: "awaiting_confirmation" | "execution_blocked" | "research_ready" | "report_review" | "completed" };
+export type Citation = { evidence_id: string; vendor_id: string; url: string; link: string;
+  excerpt: string; source_type: string; retrieved_at: string };
 export type ReportPoint = { text: string; finding_refs: string[] };
 export type EvidenceReport = {
   research_status?: "complete" | "incomplete";
@@ -17,6 +19,7 @@ export type EvidenceReport = {
   decision?: "recommend" | "conditional" | "abstain";
   conditions?: string[];
   unknowns?: { vendor_id: string; requirement_id: string; verdict: "unknown" | "conflicting"; reason: string }[];
+  citations?: Citation[];
   sources?: { url: string; vendor_id: string; source_type: string; retrieved_at: string; evidence_ids: string[] }[];
   limitations: string[];
   context?: string[];

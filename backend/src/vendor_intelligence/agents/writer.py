@@ -15,6 +15,7 @@ from vendor_intelligence.domain.report import (
     blocking_gaps,
     conditions_for,
     decision_for,
+    derive_citations,
     derive_sources,
     derive_unknowns,
     eligible_vendors,
@@ -180,5 +181,6 @@ async def synthesize(state: ResearchState, runtime: Runtime[ResearchContext]) ->
         conditions=conditions,
         unknowns=derive_unknowns(state["findings"]),
         sources=derive_sources(evidence),
+        citations=derive_citations(evidence),
     )
     return {"report": report}

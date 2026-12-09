@@ -137,6 +137,18 @@ class UnknownItem(StrictModel):
     reason: str
 
 
+class Citation(StrictModel):
+    """One piece of evidence as a reader sees it: the exact excerpt and where to open it."""
+
+    evidence_id: str
+    vendor_id: str
+    url: str = Field(max_length=2048)
+    link: str = Field(max_length=4096, description="url plus a text fragment for the excerpt")
+    excerpt: str
+    source_type: SourceType
+    retrieved_at: datetime
+
+
 class SourceRef(StrictModel):
     url: str = Field(max_length=2048)
     vendor_id: str
@@ -201,6 +213,7 @@ class Report(StrictModel):
     conditions: list[str] = Field(default_factory=list)
     unknowns: list[UnknownItem] = Field(default_factory=list)
     sources: list[SourceRef] = Field(default_factory=list)
+    citations: list[Citation] = Field(default_factory=list)
 
 
 def derived_confidence(

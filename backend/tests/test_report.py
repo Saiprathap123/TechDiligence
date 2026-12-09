@@ -118,3 +118,38 @@ def test_the_decision_is_abstain_conditional_or_recommend():
     assert decision_for(None, ["x"]) == "abstain"
     assert decision_for("a", ["x"]) == "conditional"
     assert decision_for("a", []) == "recommend"
+
+
+def test_a_citation_link_opens_the_page_and_highlights_the_excerpt():
+    from vendor_intelligence.domain.report import fragment_link
+
+    short = fragment_link("https://a.example/docs", "Alpha supports self-hosting.")
+    assert short == "https://a.example/docs#:~:text=Alpha%20supports%20self%2Dhosting."
+    long_excerpt = " ".join(f"w{i}" for i in range(30))
+    spanning = fragment_link("https://a.example/docs", long_excerpt)
+    assert (
+        spanning
+        == "https://a.example/docs#:~:text=w0%20w1%20w2%20w3%20w4,w25%20w26%20w27%20w28%20w29"
+    )
+    # the characters that mean something in a fragment are encoded, never passed through
+    odd = fragment_link("https://a.example/", "a,b&c-d")
+    assert odd.endswith("text=a%2Cb%26c%2Dd")
+
+
+def test_a_non_https_or_already_anchored_page_gets_no_fragment():
+    from vendor_intelligence.domain.report import fragment_link
+
+    assert fragment_link("http://a.example/", "text here") == "http://a.example/"
+    assert fragment_link("https://a.example/#top", "text here") == "https://a.example/#top"
+    assert fragment_link("https://a.example/", "   ") == "https://a.example/"
+
+
+def test_every_evidence_record_becomes_a_citation_in_order():
+    from vendor_intelligence.domain.report import derive_citations
+
+    items = derive_citations(
+        [evidence("e1", "a", "https://a.example/1"), evidence("e2", "b", "https://b.example/2")]
+    )
+    assert [(c.evidence_id, c.vendor_id) for c in items] == [("e1", "a"), ("e2", "b")]
+    assert items[0].link.startswith("https://a.example/1#:~:text=")
+    assert items[0].excerpt == "text"

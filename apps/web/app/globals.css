@@ -65,3 +65,10 @@ summary { cursor: pointer; padding: .5rem 0; }
   .history-list { max-height: 12rem; overflow-y: auto; }
   .conversation { padding: 1.25rem; }
 }
+
+.cite { margin-left: .15rem; font-size: .85em; vertical-align: baseline; }
+.report-downloads { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .75rem 0; }
+.report-downloads button { padding: .35rem .8rem; }
+.citations { padding-left: 1.25rem; }
+.citations li { margin-bottom: .75rem; }
+.citations blockquote { margin: .35rem 0 0; padding-left: .75rem; border-left: 2px solid var(--line); }

@@ -1,4 +1,8 @@
+"use client";
+import { useState } from "react";
 import type { EvidenceReport, ReportPoint } from "../lib/chat-stream";
+
+const FORMATS = [["pdf", "PDF"], ["xlsx", "Excel"], ["docx", "Word"]] as const;
 
 const refLabel = (report: EvidenceReport, ref: string) => {
   const [vendor, requirement] = ref.split("/");
@@ -8,9 +12,44 @@ const refLabel = (report: EvidenceReport, ref: string) => {
 };
 
 export default function EvidenceComparison({ report, accepted }: { report: EvidenceReport; accepted: boolean }) {
+  const [downloading, setDownloading] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const citations = report.citations ?? [];
+  const numberOf = (vendor: string, evidence: string) => {
+    const index = citations.findIndex(item => item.vendor_id === vendor && item.evidence_id === evidence);
+    return index < 0 ? null : index + 1;
+  };
+  const marks = (numbers: (number | null)[]) => [...new Set(numbers.filter((n): n is number => n !== null))].sort((a, b) => a - b)
+    .map(n => <a key={n} href={`#cite-${n}`} className="cite" aria-label={`Source ${n}`}>[{n}]</a>);
+  const refNumbers = (refs: string[]) => refs.flatMap(ref => {
+    const [vendor, requirement] = ref.split("/");
+    const finding = report.findings.find(item => item.vendor_id === vendor && item.requirement_id === requirement);
+    return finding ? finding.evidence_ids.map(id => numberOf(vendor, id)) : [];
+  });
+  const download = async (format: string) => {
+    setDownloading(format);
+    setDownloadError(null);
+    try {
+      const response = await fetch(`/api/export/${format}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...report, review_status: accepted ? "accepted" : "pending" }),
+      });
+      if (!response.ok) throw new Error();
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `technology-decision-report.${format}`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setDownloadError("The file could not be created. Please try again.");
+    } finally {
+      setDownloading(null);
+    }
+  };
   const points = (title: string, items?: ReportPoint[]) => !!items?.length && <section>
     <h4>{title}</h4>
-    <ul>{items.map((item, index) => <li key={index}>{item.text}
+    <ul>{items.map((item, index) => <li key={index}>{item.text} {marks(refNumbers(item.finding_refs))}
       <span className="help"> (based on {item.finding_refs.map(ref => refLabel(report, ref)).join("; ")})</span></li>)}</ul>
   </section>;
   const preferred = report.candidates.find(item => item.id === report.recommendation.preferred_vendor_id);
@@ -19,6 +58,12 @@ export default function EvidenceComparison({ report, accepted }: { report: Evide
     {report.research_status === "incomplete" && <p role="status" className="error">
       Research incomplete. Source collection or verification could not establish a finished comparison. Read the run issues below.
     </p>}
+    <div className="report-downloads" role="group" aria-label="Download this report">
+      <span>Download:</span>
+      {FORMATS.map(([format, label]) => <button type="button" key={format} onClick={() => download(format)}
+        disabled={downloading !== null}>{downloading === format ? "Preparing…" : label}</button>)}
+      {downloadError && <span role="alert" className="error">{downloadError}</span>}
+    </div>
     <p className="release-note">{accepted ? "Accepted by you." : "Draft for your review. No recommendation has been accepted."}
       {" "}Documentation findings are not production test results.</p>
     <h3>{!preferred ? "No supported choice yet" : report.decision === "conditional"
@@ -48,14 +93,15 @@ export default function EvidenceComparison({ report, accepted }: { report: Evide
             const finding = report.findings.find(item => item.vendor_id === candidate.id && item.requirement_id === requirement.id);
             return <td key={candidate.id}>{finding && <>
               <strong className={`verdict ${finding.verdict}`}>{finding.verdict}</strong>
-              <p>{finding.claim}</p>
+              <p>{finding.claim} {marks(finding.evidence_ids.map(id => numberOf(candidate.id, id)))}</p>
               <details><summary>Verification and evidence</summary>
                 <p>{finding.verifier_reason}</p><p className="help">Verification: {finding.verification_status}. Evidence confidence: {finding.confidence}.</p>
                 {finding.evidence_ids.map(id => {
                   const evidence = report.evidence.find(item => item.id === id);
                   if (!evidence) return null;
                   return <div className="source-excerpt" key={id}>
-                    {evidence.source_url.startsWith("https://") && <a href={evidence.source_url} target="_blank" rel="noopener noreferrer">Open source</a>}
+                    {evidence.source_url.startsWith("https://") && <a href={citations.find(c => c.vendor_id === candidate.id && c.evidence_id === id)?.link ?? evidence.source_url}
+                      target="_blank" rel="noopener noreferrer">Open source at this excerpt</a>}
                     <blockquote>{evidence.supporting_excerpt}</blockquote>
                     <p className="help">{evidence.source_type} · Retrieved {evidence.retrieved_at}
                       <br />Published/updated: {evidence.source_published_at ?? "unknown"}</p>
@@ -89,10 +135,12 @@ export default function EvidenceComparison({ report, accepted }: { report: Evide
       <ul>{report.unknowns.map((item, index) => <li key={index}>
         {refLabel(report, `${item.vendor_id}/${item.requirement_id}`)} ({item.verdict}): {item.reason}</li>)}</ul>
     </details>}
-    {!!report.sources?.length && <details><summary>Sources ({report.sources.length})</summary>
-      <ul>{report.sources.map((item, index) => <li key={index}>
-        {report.candidates.find(c => c.id === item.vendor_id)?.name ?? item.vendor_id}: <a href={item.url} rel="noreferrer noopener" target="_blank">{item.url}</a>
-        {" "}({item.source_type.replace("_", " ")}, read {new Date(item.retrieved_at).toLocaleDateString()})</li>)}</ul>
+    {!!citations.length && <details><summary>Sources and exact excerpts ({citations.length})</summary>
+      <ol className="citations">{citations.map((item, index) => <li key={index} id={`cite-${index + 1}`}>
+        {report.candidates.find(c => c.id === item.vendor_id)?.name ?? item.vendor_id}:{" "}
+        {item.url.startsWith("https://") ? <a href={item.link} target="_blank" rel="noopener noreferrer">{item.url}</a> : item.url}
+        <span className="help"> ({item.source_type.replace("_", " ")}, read {new Date(item.retrieved_at).toLocaleDateString()})</span>
+        <blockquote>{item.excerpt}</blockquote></li>)}</ol>
     </details>}
     <details open={report.research_status === "incomplete"}><summary>Run issues, research limits and unresolved scope</summary>
       <ul>{report.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
