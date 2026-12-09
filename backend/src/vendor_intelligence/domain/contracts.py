@@ -109,7 +109,7 @@ class Finding(ProposedFinding):
     vendor_id: str
     verification_status: Literal["supported", "rejected", "not_checked"]
     verifier_reason: str
-    confidence: Literal["limited", "moderate"]
+    confidence: Literal["limited", "moderate", "high"]
 
 
 class ReportPoint(StrictModel):
@@ -203,6 +203,17 @@ class Report(StrictModel):
     sources: list[SourceRef] = Field(default_factory=list)
 
 
+def derived_confidence(
+    verdict: str, sources: list[Evidence]
+) -> Literal["limited", "moderate", "high"]:
+    """From the evidence, never from what a model says about itself. A decisive verdict that
+    passed the official-source and verifier checks is moderate; two distinct official pages
+    agreeing make it high. Unknown and conflicting stay limited."""
+    if verdict not in ("met", "unmet"):
+        return "limited"
+    return "high" if len({item.source_url for item in sources}) >= 2 else "moderate"
+
+
 def check_finding(finding: Finding, evidence: list[Evidence]) -> Finding:
     by_id = {item.id: item for item in evidence if item.vendor_id == finding.vendor_id}
     sources = [by_id[key] for key in finding.evidence_ids if key in by_id]
@@ -229,7 +240,7 @@ def check_finding(finding: Finding, evidence: list[Evidence]) -> Finding:
         )
     return finding.model_copy(
         update={
-            "confidence": "moderate" if finding.verdict in ("met", "unmet") else "limited",
+            "confidence": derived_confidence(finding.verdict, sources),
         }
     )
 

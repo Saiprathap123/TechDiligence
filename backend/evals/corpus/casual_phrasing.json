@@ -1,0 +1,40 @@
+{
+  "id": "casual_phrasing",
+  "description": "Requirements written the way people talk; the pages use different words for the same ideas.",
+  "license": "CC0-1.0; self-authored synthetic fixtures, not real vendor claims",
+  "allowed_decisions": [
+    "PylonCMS"
+  ],
+  "requirements": [
+    {
+      "text": "Looking at PylonCMS vs TerraCMS for our marketing site.",
+      "kind": "context"
+    },
+    {
+      "text": "we need to run it on our own servers, not only in their cloud",
+      "kind": "constraint"
+    },
+    {
+      "text": "if we ever leave we have to be able to take all our content with us",
+      "kind": "constraint"
+    }
+  ],
+  "pages": {
+    "PylonCMS": [
+      "PylonCMS deployment guide. PylonCMS can be installed on customer-managed infrastructure using the published Docker image. Customers can export all of their content as JSON or CSV at any time."
+    ],
+    "TerraCMS": [
+      "TerraCMS overview. TerraCMS is a hosted service only; there is no self-managed edition. A full export of all content in JSON format is available from the dashboard."
+    ]
+  },
+  "expected": {
+    "PylonCMS": {
+      "r1": "met",
+      "r2": "met"
+    },
+    "TerraCMS": {
+      "r1": "unmet",
+      "r2": "met"
+    }
+  }
+}

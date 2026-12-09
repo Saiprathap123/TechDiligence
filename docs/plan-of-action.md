@@ -51,6 +51,71 @@ plain code, because the project rules keep arithmetic and derivations out of the
   still passes. A full run through the app with real search is not done yet.
 - Not done yet: an eval that compares report quality across prompt versions (plan step 6).
 
+### Eval harness and retry loop (2026-12-09)
+
+Built: `evaluation/scoring.py` (plain code, unit-tested) and `backend/evals/run_eval.py --live
+--runs N [--case id]` over four hand-labelled, self-authored corpora in `backend/evals/corpus/`
+(CC0, fictional vendors: conflicting sources plus an injection attempt, a clear winner, a vendor
+with no documents, casually phrased requirements). Per run it scores verdict accuracy, unsafe
+false-`met` verdicts, whether every excerpt exists in the page that was served, uncited
+verdicts, unresolved references, whether the decision is one the case allows, accuracy per
+confidence level, cost and time; across runs, verdict consistency. Results are written to
+`backend/evals/results/` (ignored by git).
+
+Check before build: Langfuse `run_experiment` could host the datasets and scores, but the core
+checks must run offline and deterministically, so the scoring is plain code. Uploading results
+to Langfuse as experiment scores can come later.
+
+Baseline (Bedrock, Claude Sonnet 5.5, prompt v7, 2 runs per case): excerpt validity 1.00, no
+uncited verdicts, every decision allowed. Two cases scored 0.92 and 0.75. The 0.75 was a loose
+label (the page said an EU region exists, the requirement said data must stay in the EU), and
+the cedar case had a page that only addressed the Starter edition for a whole-vendor
+requirement. The model's `unknown` was defensible both times, so the two fixture pages were
+made explicit; the model was not changed. One run in seven also returned a false `met` on the
+unpriced budget row; it did not recur in five more runs, so it is watched, not fixed.
+
+After (prompt v8, retry loop, derived confidence): accuracy 1.00 on all four cases, no false
+`met`, consistency 1.00, excerpt validity 1.00. Read this carefully: most of the move from
+baseline is the fixture fixes, not model behaviour, and these small cases never made the
+checker reject a draft (corrected 0, failed 0), so the retry loop was not exercised live. It is
+covered by unit tests (reject then accept with the reason fed back; stop at the attempt limit;
+no retry on provider failure). The earlier live rejections came from the larger vector case,
+which is not in the corpus yet. Accuracy by confidence: moderate 28/28, limited 10/10, high
+2/2 (only one case has two official pages), so calibration is not yet informative.
+
+Retry loops now in the system: evidence gaps (verifier to lead, up to 2 rounds, unproven
+benefit) and recommendation redraft (one retry with the checker's reason, bounded by
+`max_synthesis_attempts`). Confidence is derived: high needs two distinct official pages.
+Not built: re-dispatching a crashed researcher (its unresolved cells already reach the gap
+loop), and confidence-triggered retries (no decisive verdict is `limited` today, so there is
+nothing to trigger on).
+
+### Langfuse tracing: verified and structured (2026-12-09)
+
+Already built earlier (hand-written spans for signed-in runs, usage only). Today's check
+against a real Langfuse Cloud project (SDK 4.18, server 4.95):
+- Export works. Readback was never confirmed before because Cloud removed the v3 read
+  endpoints (`/api/public/traces`, `/observations`) on 2026-11-16 and now answers 410. Use
+  `GET /api/public/v2/observations` with `traceId`, `fromStartTime` and `fields`.
+- Before: one `chat.turn` span with flat model spans; researcher tool calls untraced.
+- Now: `chat.turn` > `node.<name>` span (lead, research, verify, review, price, synthesize)
+  > model generations and `tool.<name>` spans. Every span carries `node`, `round` and, for
+  research, `candidate` as metadata. Usage and model name are on the generations. A live run
+  with synthetic content produced 32 observations, nesting depth 2, and no input or output
+  text on any of them. Guests export nothing (tested).
+
+Check before build, decision: the Langfuse LangGraph `CallbackHandler` is not adopted.
+Reason: it records each node's input and output state by default, and that state holds the
+brief and evidence excerpts, which the project keeps out of traces. The docs show masking
+only through `mask_otel_spans` and do not say that hook covers the Python handler's spans, and
+the docs describe SDK v5 while we run 4.18. The node spans above give the same grouping with
+names and counts only. Revisit when the SDK is upgraded.
+
+Not done: a Bedrock model price definition so Langfuse shows cost (usage is sent, the model
+id is not in its price list); `OTEL_SERVICE_NAME` (spans show `unknown_service:python.exe`);
+a `session_id` per conversation; the metadata also carries the SDK's own public key and
+scope fields, which are not secrets; experiments and scores for evals (plan step 6).
+
 ### Gap loop A/B and writer rejections (2026-12-09)
 
 Harness: `backend/evals/run_gap_loop_ab.py --live --case vector --rounds N` (real search, Bedrock,

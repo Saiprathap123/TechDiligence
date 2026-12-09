@@ -67,3 +67,16 @@ def test_matrix_has_every_requirement_vendor_pair_without_invented_absence():
 def test_stale_evidence_cannot_establish_current_facts():
     source = evidence(retrieved_at=datetime(2020, 1, 1, tzinfo=UTC))
     assert check_finding(finding(), [source]).verdict == "unknown"
+
+
+def test_confidence_is_derived_from_corroboration_not_from_the_model():
+    official = {"source_type": "official_documentation"}
+    one = [evidence(**official)]
+    pricing = evidence(id="e2", source_url="https://example.com/pricing", **official)
+    two = [evidence(**official), pricing]
+    claim = finding(confidence="high")  # whatever the model reports is ignored
+    assert check_finding(claim, one).confidence == "moderate"
+    assert check_finding(finding(evidence_ids=["e1", "e2"]), two).confidence == "high"
+    assert check_finding(finding(verdict="unknown"), one).confidence == "limited"
+    same_page = [evidence(**official), evidence(id="e2", **official)]
+    assert check_finding(finding(evidence_ids=["e1", "e2"]), same_page).confidence == "moderate"

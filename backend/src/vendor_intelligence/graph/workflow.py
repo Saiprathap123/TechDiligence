@@ -14,6 +14,14 @@ from vendor_intelligence.graph.handlers import price_failed, researcher_failed, 
 from vendor_intelligence.graph.routing import after_review, after_verify, distribute
 from vendor_intelligence.graph.state import ResearchContext, ResearchState
 from vendor_intelligence.limits import LIMITS
+from vendor_intelligence.observability.tracing import observed
+
+
+def node_labels(state: ResearchState) -> dict[str, str]:
+    labels = {"round": str(state.get("round", 0))}
+    if "candidate" in state:
+        labels["candidate"] = state["candidate"].id
+    return labels
 
 
 def build_research_graph(
@@ -22,19 +30,19 @@ def build_research_graph(
     """The assessment graph. A researcher that crashes or shows no activity for too long
     keeps its partial findings, and a failed cost step never costs the report."""
     builder = StateGraph(ResearchState, context_schema=ResearchContext)
-    builder.add_node("lead", lead)
+    builder.add_node("lead", observed("lead", node_labels)(lead))
     builder.add_node(
         "research",
-        researcher,
+        observed("research", node_labels)(researcher),
         error_handler=researcher_failed,
         timeout=TimeoutPolicy(idle_timeout=researcher_idle_timeout)
         if researcher_idle_timeout
         else None,
     )
-    builder.add_node("verify", verify)
-    builder.add_node("review", review, error_handler=review_failed)
-    builder.add_node("price", price, error_handler=price_failed)
-    builder.add_node("synthesize", synthesize)
+    builder.add_node("verify", observed("verify", node_labels)(verify))
+    builder.add_node("review", observed("review", node_labels)(review), error_handler=review_failed)
+    builder.add_node("price", observed("price", node_labels)(price), error_handler=price_failed)
+    builder.add_node("synthesize", observed("synthesize", node_labels)(synthesize))
     builder.add_edge(START, "lead")
     builder.add_conditional_edges("lead", distribute, ["research"])
     builder.add_edge("research", "verify")

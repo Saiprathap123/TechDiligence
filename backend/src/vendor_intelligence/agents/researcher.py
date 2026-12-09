@@ -26,6 +26,7 @@ from vendor_intelligence.domain.contracts import (
 )
 from vendor_intelligence.domain.pricing import PricePlan
 from vendor_intelligence.limits import LIMITS
+from vendor_intelligence.observability.tracing import trace_step
 from vendor_intelligence.tools.fetch import Page
 
 PASSAGE_CHARACTERS = 480
@@ -553,7 +554,8 @@ async def act(state: AgentState, runtime: Runtime[Any]) -> dict[str, Any]:
                     update["status"] = "finished"
             else:
                 try:
-                    result, note = await run_tool(name, args, state, runtime)
+                    with trace_step(runtime.context.owner, f"tool.{name}", "", kind="tool"):
+                        result, note = await run_tool(name, args, state, runtime)
                 except Exception as error:  # a tool bug must not kill the agent's run
                     result, note = {"error": safe_reason(error)}, f"{name} failed"
         current = name + json.dumps(args, sort_keys=True)

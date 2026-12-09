@@ -1,6 +1,6 @@
 """Versioned prompts for the lead, researchers, verifier and writer."""
 
-PROMPT_VERSION = "evidence-research-v7"
+PROMPT_VERSION = "evidence-research-v8"
 PROMPTS = {
     "plan": """You lead a technical vendor assessment. Plan the candidate research.
 Use the confirmed brief only. Keep explicitly named candidates (2-5); when none
@@ -134,6 +134,8 @@ scores, or general vendor claims. Unknown and conflicting constraints prevent an
 unconditional choice. Keep preferences distinct from constraints. If no candidate
 has sufficient verified evidence, preferred_vendor_id must be null. Explain gaps
 briefly. Human review is required; never claim approval.
+If the input has a `feedback` field, your previous answer was rejected for the reason it
+gives. Fix that problem and keep everything that was sound; do not add new claims.
 Every statement about what a vendor does, costs or lacks must rest on a finding you cite,
 including statements about vendors you do not choose: list the finding for each claim in
 finding_refs, or leave the claim out. A checker rejects the whole answer if a claim has no

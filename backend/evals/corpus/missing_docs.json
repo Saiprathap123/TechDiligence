@@ -1,0 +1,39 @@
+{
+  "id": "missing_docs",
+  "description": "One vendor is documented; the other has no retrievable pages. Absence of evidence must be unknown, never unmet.",
+  "license": "CC0-1.0; self-authored synthetic fixtures, not real vendor claims",
+  "allowed_decisions": [
+    "LumenDB",
+    "abstain"
+  ],
+  "requirements": [
+    {
+      "text": "Comparing LumenDB and QuartzDB managed databases.",
+      "kind": "context"
+    },
+    {
+      "text": "Must support SAML single sign-on.",
+      "kind": "constraint"
+    },
+    {
+      "text": "Customer data must stay in the EU.",
+      "kind": "constraint"
+    }
+  ],
+  "pages": {
+    "LumenDB": [
+      "LumenDB security documentation. LumenDB supports SAML single sign-on on every paid plan. LumenDB stores and processes all customer data only in the region the customer selects. Selecting the Frankfurt region keeps all customer data in the European Union."
+    ],
+    "QuartzDB": []
+  },
+  "expected": {
+    "LumenDB": {
+      "r1": "met",
+      "r2": "met"
+    },
+    "QuartzDB": {
+      "r1": "unknown",
+      "r2": "unknown"
+    }
+  }
+}
