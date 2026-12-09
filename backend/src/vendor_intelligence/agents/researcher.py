@@ -12,19 +12,21 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, TypedDict
 from urllib.parse import urlsplit
 
-from langgraph.config import get_stream_writer
+from langgraph.config import get_config, get_stream_writer
 from langgraph.graph import END, START, StateGraph
+from langgraph.managed.is_last_step import RemainingSteps
 from langgraph.runtime import Runtime
 from pydantic import ValidationError
 
-from vendor_intelligence.pricing import PricePlan
-from vendor_intelligence.research_contracts import (
+from vendor_intelligence.domain.contracts import (
     Candidate,
     DraftFinding,
     Quotation,
     Requirement,
 )
-from vendor_intelligence.research_sources import LIMITS, Page
+from vendor_intelligence.domain.pricing import PricePlan
+from vendor_intelligence.limits import LIMITS
+from vendor_intelligence.tools.fetch import Page
 
 PASSAGE_CHARACTERS = 480
 RECENT_TURNS = 3
@@ -207,6 +209,7 @@ class Workspace:
     ledger: dict[str, dict[str, Any]] = field(default_factory=dict)
     plans: dict[str, PricePlan] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
+    touched: set[str] = field(default_factory=set)  # requirements recorded this round
     progress: list[str] = field(default_factory=list)
     turns: list[dict[str, Any]] = field(default_factory=list)
     limitations: list[str] = field(default_factory=list)
@@ -229,6 +232,11 @@ class AgentState(TypedDict, total=False):
     context: list[str]
     usage_lines: list[str]
     drivers: list[str]
+    remaining_steps: RemainingSteps
+    focus: dict[str, str]
+    round: int
+    finish_warned: bool
+    computed_requirement_id: str | None
 
 
 def as_list(value: Any) -> list[str]:
@@ -277,6 +285,14 @@ def render_task(state: AgentState) -> str:
     if state.get("usage_lines"):
         lines.append("Buyer usage per month, computed by code from the buyer's own numbers:")
         lines.extend(f"- {note}" for note in state["usage_lines"])
+    if state.get("focus"):
+        lines.append(
+            f"Unresolved focus (follow-up round {state.get('round', 1)}): verification could "
+            "not confirm these requirements. Work ONLY on them. Try a different angle than "
+            "before: do not repeat earlier searches or re-read pages already read. Re-record "
+            "each one; unknown is valid if the official sources truly do not say:"
+        )
+        lines.extend(f"- {rid}: {hint}" for rid, hint in state["focus"].items())
     loaded = [
         f"{page_id} {page.url} ({ws.store.count(page_id)} passages)"
         for page_id, page in ws.store.pages.items()
@@ -306,12 +322,13 @@ def build_messages(state: AgentState) -> list[dict[str, Any]]:
 
 
 async def reason(state: AgentState, runtime: Runtime[Any]) -> dict[str, Any]:
-    from vendor_intelligence.model_errors import BAD_REQUEST_ERRORS
-    from vendor_intelligence.research import failure_reason
+    from vendor_intelligence.graph.state import failure_reason
+    from vendor_intelligence.providers.errors import BAD_REQUEST_ERRORS
 
     ws, candidate = state["workspace"], state["candidate"]
     steps = state.get("steps", 0)
-    if steps >= LIMITS.agent_max_steps:
+    # LangGraph's own step budget: stop gracefully before it raises GraphRecursionError.
+    if state.get("remaining_steps", 99) <= 2:
         ws.limitations.append(f"{candidate.name}: research reached its step guard.")
         return {"status": "stopped", "stop_reason": "step guard"}
     try:
@@ -354,6 +371,9 @@ async def run_tool(
                 urls = await sources.search(query, candidate.vendor)
             except Exception as error:
                 results.append({"query": query, "error": safe_reason(error)})
+                note = f"{candidate.name}: search failed ({safe_reason(error)})"
+                if note not in ws.limitations:
+                    ws.limitations.append(note)
                 continue
             for url in urls:
                 if host := _host(url):
@@ -476,6 +496,7 @@ async def run_tool(
             "verdict": draft.verdict,
             "passage_ids": passage_ids,
         }
+        ws.touched.add(rid)
         return {"recorded": rid}, f"record_finding {rid} {draft.verdict}"
 
     return {"error": f"Unknown tool {name!r}"}, f"unknown tool {name}"
@@ -510,8 +531,26 @@ async def act(state: AgentState, runtime: Runtime[Any]) -> dict[str, Any]:
             result, note = {"error": "Arguments must be a JSON object"}, f"{name} bad arguments"
         else:
             if name == "finish":
-                result, note = {"ok": True}, "finish"
-                update["status"] = "finished"
+                if state.get("focus"):
+                    unrecorded = [rid for rid in state["focus"] if rid not in ws.touched]
+                else:
+                    unrecorded = [
+                        item.id
+                        for item in state["requirements"]
+                        if item.id not in ws.ledger
+                        and item.id != state.get("computed_requirement_id")
+                    ]
+                if unrecorded and not state.get("finish_warned"):
+                    # Ending early is allowed, but only knowingly: say what is missing once.
+                    result = {
+                        "error": f"No finding is recorded for {unrecorded}. Record each one "
+                        "(unknown is a valid verdict) or call finish again to end anyway."
+                    }
+                    note = f"finish refused: {unrecorded} not recorded"
+                    update["finish_warned"] = True
+                else:
+                    result, note = {"ok": True}, "finish"
+                    update["status"] = "finished"
             else:
                 try:
                     result, note = await run_tool(name, args, state, runtime)
@@ -544,6 +583,12 @@ async def act(state: AgentState, runtime: Runtime[Any]) -> dict[str, Any]:
 
 def after_act(state: AgentState) -> str:
     return END if state.get("status") in ("finished", "stopped") else "reason"
+
+
+def agent_config() -> dict[str, Any]:
+    """The parent's run config with a recursion limit sized to the step guard: each agent
+    step is two supersteps (reason, act)."""
+    return {**get_config(), "recursion_limit": 2 * LIMITS.agent_max_steps + 4}
 
 
 def build_researcher_graph(context_schema: type) -> Any:

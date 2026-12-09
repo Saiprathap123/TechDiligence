@@ -2,6 +2,71 @@
 
 Date: 2026-12-04 (Asia/Calcutta)
 
+## Build versus adopt survey (2026-12-08)
+
+Rule (Agents.md, "Check before you build"): before writing code, check what LangGraph/LangChain, the Claude API and Bedrock, Langfuse, the MCP SDK and established projects already provide. Sources: official docs read on 2026-12-08 by three research passes plus the Claude API reference. Items marked unverified were not confirmed in verbatim doc text.
+
+| Need | Finding | Decision |
+|---|---|---|
+| Verify-and-iterate loop (gaps, follow-ups) | No built-in for a custom StateGraph. LangGraph documents the evaluator-optimizer pattern, loop termination and `RemainingSteps`. Deep Agents `RubricMiddleware` is a single agent revising its own output (max 3 iterations), not a lead dispatching targeted follow-ups. No no-progress detection is documented. `langgraph-supervisor` is deprecated. | Adapt: build the loop as the documented pattern; use `RemainingSteps` and `recursion_limit` instead of ad hoc counters; add a small no-progress check ourselves. |
+| Timeouts, retries, fail-soft nodes | Node `timeout`, `retry_policy`, `error_handler`, `set_node_defaults`, `CachePolicy` and `RunControl` graceful shutdown exist in langgraph 1.2, with an idempotency section. | Adopted selectively (see below): `error_handler` and `idle_timeout` on the researcher, `error_handler` on pricing, `RemainingSteps`. Not adopted: `retry_policy` and node `timeout` on model nodes, because the SDK already retries and every model call already has a timeout. |
+| Researcher tool loop and context management | LangChain v1 `create_agent` with middleware (`SummarizationMiddleware`, `ContextEditingMiddleware`, `ModelCall/ToolCallLimitMiddleware`, retry middleware). Docs show middleware only with `create_agent`; use on a custom StateGraph is unconfirmed. It needs LangChain chat models (`ChatAnthropicBedrock`, `ChatBedrockConverse` are beta). | Spiked (see below): quality and time were equal, and the framework only matched our cost once the custom loop also used prompt caching. Keep the custom loop; revisit if we move to LangChain chat models. |
+| Prompt caching and context | Bedrock supports prompt caching (GA) and context editing and compaction (beta). Our researcher rebuilds its context every step, which defeats prompt caching. | Adopted: cache markers on the stable system prompt and tools. Append-only history and context editing proved unnecessary (see the spike). |
+| Pacing the model by token budget | Claude task budgets are beta on the Claude API, Claude Platform on AWS, Vertex and Foundry, and not available on Amazon Bedrock. | Not available on our platform. Decide whether any run should use the Anthropic API or Claude Platform on AWS. |
+| Anthropic server-side agent features | Managed Agents (outcomes, multi-agent), server web search/fetch, programmatic tool calling, Message Batches and server-side fallbacks are not on Bedrock. | Not adoptable on Bedrock; keep our own orchestration and Exa/own fetch. |
+| Durable execution | `PostgresSaver` and durability modes are documented and GA. LangSmith Agent Server (queued runs, cron, threads, resume) is a LangSmith product; self-hosting terms are unverified. | Adopt `PostgresSaver`; check Agent Server licensing before deciding between it and our own worker. |
+| Tracing | The Langfuse LangChain `CallbackHandler` traces LangChain runs only, not raw Anthropic or Groq SDK calls. OpenTelemetry instrumentors cover the Anthropic and Groq SDKs; Bedrock through the Anthropic client is not documented. Masking (`mask_otel_spans`) is documented. Docs describe SDK v5 in places; we have 4.18. | Adapt: replace hand-written spans with the documented instrumentation, add masking, add a custom price definition for Bedrock model ids. |
+| Repeat-N evaluation | `run_experiment` on datasets with run comparison and CI gating is documented; a repeat flag is not. | Adopt: run an experiment N times with distinct run names instead of a custom runner. |
+| Internal MCP server | MCP Python SDK v2 `MCPServer` mounts in FastAPI via `streamable_http_app()`, with a `TokenVerifier` for the resource-server side. Gotchas: the host lifespan must run the session manager; non-local hosts need allowed hosts configured. No JWT verifier is built in. | Adopt the SDK; reuse our Supabase JWT verification as the `TokenVerifier`. |
+| Existing MCP servers | Reference Fetch server (MIT, "not production-ready", blocks private IPs, checks robots) and Brave Search (needs an API key). No pricing or product-data server found. | Keep our hardened fetch and Exa; revisit Brave only if Exa limits bite. Pricing extraction stays ours. |
+| Model router | LiteLLM Router gives config-driven routing, per-error retry policies, explicit fallbacks and cost callbacks. LangChain `init_chat_model` documents no fallback. Bedrock cross-region profiles handle region, not model fallback. | Adopt LiteLLM Router as a provider adapter when a router is needed; do not write one. |
+| Open-source research agents | `open_deep_research` was archived on 2026-08-21. `deepagents` is active (sub-agents with isolated context, `examples/deep_research`, `rubric_middleware`). | Reference only; do not adopt as a dependency. |
+
+Findings that change the roadmap: the researcher loop and context handling should be spiked against `create_agent` first; reliability primitives replace our hand-written guards; prompt caching is a cost lever we are currently defeating; task budgets are not available on Bedrock.
+
+### Report writer (2026-12-08)
+
+Check before build: the report needs no new framework. Structured model output through the
+provider adapters (`output_config.format` on Bedrock, strict JSON schema on Groq) and the
+existing independent check (`verify_recommendation`) are adopted unchanged. What is built is
+plain code, because the project rules keep arithmetic and derivations out of the model.
+
+- Model proposes (`agents/writer.py`): the choice or abstention, a rationale, and three lists:
+  tradeoffs, risks, and evidence that would change the decision. Each item cites findings as
+  vendor_id/requirement_id. An item with no real citation is dropped and the report says so.
+  The verifier now sees every cited finding, including those behind the lists.
+- Code derives (`domain/report.py`): `decision` (recommend, conditional or abstain),
+  `conditions` (stated needs of the chosen vendor not yet verified as met), `unknowns`
+  (unknown or conflicting cells with the verifier's reason), `sources` (one entry per vendor
+  and page, with every evidence id), and the hard-constraint gaps appended to "what would
+  change this decision". Eligibility for a choice is unchanged: every hard constraint met.
+- Contract: new fields on `Report` all default, so stored reports still load. Prompt version is
+  evidence-research-v6. The report page shows the decision, conditions, the three lists,
+  unknowns and sources.
+- Live check on Groq (synthetic findings, free tier): the first run failed because strict
+  schemas need every property in `required`; `strict_schema` in `providers/groq.py` fixes it.
+  The model then abstained over an unmet preference and wrote vendor ids in prose; the prompt
+  now treats a preference as a tradeoff and asks for names. After that the lists came back
+  cited (1 tradeoff, 2 risks, 2 changes, none dropped) and the opt-in recommendation eval
+  still passes. A full run through the app with real search is not done yet.
+- Not done yet: an eval that compares report quality across prompt versions (plan step 6).
+
+### Verifier-to-lead gap loop (2026-12-08)
+
+Built on LangGraph's documented evaluator-optimizer pattern (a conditional edge off `verify`, `Send` for focused follow-ups, a reducer that replaces a candidate's bundle); the gap decisions and the no-progress stop are ours because nothing documents them. After verification, a gap is a requirement cell still `unknown` on a candidate whose sources were verified (the computed spending requirement is excluded). The lead (one structured model call per round, `review`) chooses `retry` with a new search angle or `accept_unknown` per gap, seeing the earlier claim, the verifier's reason, queries tried and pages read. Retries run the same researcher agent on its existing workspace, restricted to the unresolved requirements; only changed findings are re-verified (a cache keyed by the exact cited passages). The loop stops for any of three independent reasons: nothing unresolved, `max_gap_rounds` (2), or a round that resolved no cell. A failed review is skipped through an error handler. Cost per round is one lead call, the follow-up agent steps and a verifier call for changed findings only.
+
+Live evidence (Claude Sonnet 5.5): the mechanics work on real runs. The hosting case ran one round and stopped on no-progress after two subjective cells (avoiding heavy infrastructure) stayed unknown; the observability case ran two rounds (163 s against about 96 s without the loop) and ended with the same 6 met and 6 unknown as before. So far the follow-ups cost more and resolved nothing: the unresolved cells were mostly ones official documentation does not state, or the first round had already read the obvious pages. Usefulness is not established; more runs are needed, and the review prompt may need to accept more gaps as unknown.
+
+Finding while testing: the keyless Exa search hit its rate limit after repeated runs, and the report wrongly said "no official source could be verified". The search failure is now named in the report and a free `EXA_API_KEY` is supported (sent as a header). Until a key is set or the limit resets, live runs fail at search.
+
+### Reliability primitives (2026-12-08)
+
+Checked against the installed langgraph 1.2.25 and verified empirically before use. Adopted: a researcher `error_handler` that recovers the failed researcher's partial findings from `ResearchContext.workspaces` and continues to verification; an `idle_timeout` of 300 seconds on the researcher (it refreshes on any activity, so healthy long runs are unaffected, and a hung call is cut off in 5 minutes instead of the SDK's 15); a pricing `error_handler` replacing the hand-written fail-soft wrapper; and `RemainingSteps` plus a derived `recursion_limit` replacing the manual step guard. Findings that differ from the docs' summary: an error handler's update does not follow the node's normal edges, so each handler must name its next node (`goto`); several failed workers all naming the same `goto` still run the next node once. Not adopted: node-level `retry_policy` and `timeout` on model nodes, because the Anthropic SDK retries transient errors (now enabled, bounded at 2) and every model call has its own timeout, and because those nodes catch their own errors, so a node retry would never trigger. A new guard refuses a first `finish` while requirements are unrecorded (the spending requirement the application computes is exempt); it responds to one earlier run that ended with nothing recorded and did not fire in the live check.
+
+### Spike result: create_agent versus the custom researcher (2026-12-08)
+
+Same inputs, same tool definitions and the same independent verifier, Claude Sonnet 5.5 on Bedrock, two cases, three repeats (details and reproduction in `backend/spikes/README.md`). `create_agent` with its context-editing and call-limit middleware reached the same verified quality in the same time (about 28 s). Its raw input was higher because an append-only history grows each step, and it only matched our cost after adding prompt caching and earlier clearing. Adding the same cache marker to our own adapter cut the custom loop's effective input by 16 to 43 percent (28.6k to 16.3k tokens on the hosting case, 28.1k to 23.5k on Langfuse), better than the framework's tuned result (24.8k and 25.3k). Decision: keep the custom loop, adopt prompt caching natively, and skip about 50 extra dependencies and a second model layer. One earlier run of the custom loop stopped with nothing recorded; it did not recur in six later runs, so it is watched, not fixed.
+
 ## Context, vendor identity, redirects and pricing (2026-12-08)
 
 Brief items of kind `context` and `unknown` (team size, traffic, open questions) are no longer matrix rows: they are passed to the planner and researchers as buyer context and listed in the report. A brief with nothing researchable keeps every item as a requirement. The understanding prompt (v3) now classifies what the solution must do or provide as a requirement (constraint for "I need", preference for "would be nice") and reserves context for facts about the buyer's situation.
@@ -14,11 +79,11 @@ Live check (Bedrock, Claude Sonnet 5.5, observability scenario at 5,000 bookings
 
 ## Researcher agent and provider flexibility (2026-12-07)
 
-Direction: a real LangGraph multi-agent orchestrator (see `Agents.md`). First increment: each candidate is researched by a tool-using agent, a compiled LangGraph loop (`researcher_agent.py`: model node, tool node, conditional edge) replacing the one-shot "model reads two 3,000-character pages" step. Tools: `search_web` (verified official domain only), `fetch_pages` (same-host URLs), `find_in_page`, `read_passages`, `record_finding`, `finish`. Code guarantees: findings may cite only passages the agent was shown; evidence holds the exact retrieved excerpt; conflicting needs two pages; the loop stops on a step guard, a repeated call, consecutive tool errors or a model that stops calling tools. The agent's request context is rebuilt each step (task, ledger, compact progress, last three tool exchanges) to fit small per-minute token budgets. Verifier input is each cited excerpt plus its surrounding source text, not whole pages.
+Direction: a real LangGraph multi-agent orchestrator (see `Agents.md`). First increment: each candidate is researched by a tool-using agent, a compiled LangGraph loop (`agents/researcher.py`: model node, tool node, conditional edge) replacing the one-shot "model reads two 3,000-character pages" step. Tools: `search_web` (verified official domain only), `fetch_pages` (same-host URLs), `find_in_page`, `read_passages`, `record_finding`, `finish`. Code guarantees: findings may cite only passages the agent was shown; evidence holds the exact retrieved excerpt; conflicting needs two pages; the loop stops on a step guard, a repeated call, consecutive tool errors or a model that stops calling tools. The agent's request context is rebuilt each step (task, ledger, compact progress, last three tool exchanges) to fit small per-minute token budgets. Verifier input is each cited excerpt plus its surrounding source text, not whole pages.
 
 Findings from the official docs: LangGraph custom stream events from a graph run inside a node do not reach the parent stream, so the researcher node re-emits them. Groq `gpt-oss-120b` supports tool calling (one call per turn) but not tools together with strict JSON schema, so agents deliver structured results through validated tool arguments. Free-tier Groq allows 8,000 tokens per minute.
 
-Removed caps (owner direction): message/history/turn length, output tokens, call spacing default, pages and passages per candidate, model-call count, per-run deadline reduced to a one-hour hang guard. Models and providers are configuration (`MODEL_PROVIDER` = `groq` or `bedrock`); the provider interface (`understand`, `generate`, `agent_step`) uses one internal OpenAI-style message format. The Bedrock adapter (`bedrock_provider.py`, official `anthropic` SDK, Claude Sonnet 5.5 via `global.anthropic.claude-sonnet-5-5`) is live: the same one-candidate researcher test took 27 s on Claude versus 12 minutes on free Groq, and a full two-candidate, seven-requirement run (plan, parallel researchers, verification, synthesis) completed in 58 s with 18 model calls. Known gaps: `context` brief items are still researched as if they were capabilities, and cost at the buyer's volume stays `unknown` until the pricing calculator exists. Routing records name the real provider. Next: multi-agent orchestration (lead decides the number and scope of researchers, verifier-to-lead gap loop), then pricing calculators and the report writer.
+Removed caps (owner direction): message/history/turn length, output tokens, call spacing default, pages and passages per candidate, model-call count, per-run deadline reduced to a one-hour hang guard. Models and providers are configuration (`MODEL_PROVIDER` = `groq` or `bedrock`); the provider interface (`understand`, `generate`, `agent_step`) uses one internal OpenAI-style message format. The Bedrock adapter (`providers/bedrock.py`, official `anthropic` SDK, Claude Sonnet 5.5 via `global.anthropic.claude-sonnet-5-5`) is live: the same one-candidate researcher test took 27 s on Claude versus 12 minutes on free Groq, and a full two-candidate, seven-requirement run (plan, parallel researchers, verification, synthesis) completed in 58 s with 18 model calls. Known gaps: `context` brief items are still researched as if they were capabilities, and cost at the buyer's volume stays `unknown` until the pricing calculator exists. Routing records name the real provider. Next: multi-agent orchestration (lead decides the number and scope of researchers, verifier-to-lead gap loop), then pricing calculators and the report writer.
 
 ## Research-quality regression (2026-12-07)
 
@@ -46,7 +111,7 @@ External discovery: [Exa MCP](https://exa.ai/mcp), fixed keyless endpoint `https
 
 Protocol: official Python SDK 2.3.0, [current protocol and compatibility](https://py.sdk.modelcontextprotocol.io/whats-new/), [client transports](https://py.sdk.modelcontextprotocol.io/client/transports/). The SDK probes discovery and supports legacy negotiation for existing servers. [LangGraph Send](https://docs.langchain.com/oss/python/langgraph/graph-api#send) supplies bounded fan-out and a verification barrier.
 
-Retrieval: public HTTPS only, all DNS answers checked, validated IP pinned to the socket with original TLS hostname/SNI, no redirects/proxies/cookies/auth, no query-string credentials, bounded bytes/socket time, supported text types, robots checked before each page. Unavailable/blocked content stays unknown. Official publisher identity is discovered per candidate and accepted only when the domain label is the vendor's name and a GitHub organization bearing that name lists the domain as its website (`verify_official_domain` in `research_sources.py`); unverifiable identity stays unknown, and other publishers cannot establish factual verdicts in this initial release. Execution limits are the typed `LIMITS` object in the same module. Full page content exists only in working memory; models select numbered passage IDs and code retains exact source excerpts and full-response hashes, not snapshots. Lead-selected candidate criteria must quote the approved brief and preserve every requirement ID; the original context remains attached and the verifier checks that buyer conditions were not omitted. Publication dates remain unknown. Evidence older than one day must be refreshed; this conservative initial rule applies to all source types. This does not implement arbitrary site-specific legal interpretation or grant permission to archive sites.
+Retrieval: public HTTPS only, all DNS answers checked, validated IP pinned to the socket with original TLS hostname/SNI, no redirects/proxies/cookies/auth, no query-string credentials, bounded bytes/socket time, supported text types, robots checked before each page. Unavailable/blocked content stays unknown. Official publisher identity is discovered per candidate and accepted only when the domain label is the vendor's name and a GitHub organization bearing that name lists the domain as its website (`verify_official_domain` in `tools/fetch.py`); unverifiable identity stays unknown, and other publishers cannot establish factual verdicts in this initial release. Execution limits are the typed `LIMITS` object in the same module. Full page content exists only in working memory; models select numbered passage IDs and code retains exact source excerpts and full-response hashes, not snapshots. Lead-selected candidate criteria must quote the approved brief and preserve every requirement ID; the original context remains attached and the verifier checks that buyer conditions were not omitted. Publication dates remain unknown. Evidence older than one day must be refreshed; this conservative initial rule applies to all source types. This does not implement arbitrary site-specific legal interpretation or grant permission to archive sites.
 
 Remaining release limits: frozen synthetic tests establish controls, not broad vendor accuracy; independent model verification remains fallible; two pages cannot establish exhaustive coverage; dynamic pages/PDFs/redirects may be unavailable; real multi-process budgets, durable job recovery, hosted deployment and internal evidence MCP are subsequent work. Do not describe this development slice as production-ready.
 
@@ -64,7 +129,7 @@ Migration 0004 was applied only to the guarded loopback development database aft
 
 ## Cleanup and next feature (2026-12-06)
 
-Keep `intake.py`: it owns the agent-understood brief, provenance validation, and human-review transitions. It is separate from the retired scope form. Request contracts, model execution, HTTP/SSE, storage records/transactions, and tracing retain distinct responsibilities.
+Keep `domain/intake.py`: it owns the agent-understood brief, provenance validation, and human-review transitions. It is separate from the retired scope form. Request contracts, model execution, HTTP/SSE, storage records/transactions, and tracing retain distinct responsibilities.
 
 This maintenance change removes project/draft REST endpoints and their Next.js workspace bridge; the old scope-preview endpoint/rewrite/graph/contracts; and the obsolete question-only eval runner/corpus. These routes return 404. It removes `chat_policy.py` and its unused parameters. The existing route is defined at the chat API boundary; the provider and recorded token limit share one constant, and history bounds derive from the conversation-turn limit. Prompts and semantic chat behavior are unchanged, so no live model calls are needed.
 
@@ -328,6 +393,28 @@ See [milestones](milestones.md) for objective, deliverables, dependencies, tests
 Build order: product/evidence design → framework spike → approved foundation → one-vendor research → verification → complete reviewed comparison → internal MCP → routing expansion → linked category and existing-stack validation → release hardening. External MCP and minimum deterministic routing/budget controls are exercised early; their dedicated milestones expand them rather than introduce them late.
 
 URL profiling, private integrations, active benchmarks, and optional specialist agents follow the first complete release. No calendar delivery promise is made until time availability, hosting, budget, and pilot scope are known.
+
+## 11a. Current backend layout (after the restructure)
+
+```text
+backend/src/vendor_intelligence/
+  limits.py            termination and safety guards only
+  api/                 main.py (app), chat.py (routes), auth.py (Supabase JWT)
+  agents/              lead, worker (researcher node), researcher (tool loop),
+                       verifier, cost, writer, chat (intake agent), prompts
+  graph/               workflow (build_research_graph), state, gaps, routing, handlers
+  tools/               hosts, identity (verify the official domain), fetch (public HTTPS),
+                       search (Exa MCP)
+  providers/           base (ChatProvider), config (configured_provider), groq, bedrock,
+                       admission (free-tier quota), errors
+  domain/              contracts, pricing, intake, chat_contracts
+  storage/             database, chat_models, chat_store, legacy_models
+  observability/       tracing
+```
+
+Rule of thumb: an agent module holds a prompt-driven job, `graph/` holds wiring and what
+happens around a node (routing, error handlers), `tools/` holds anything that touches the
+network or untrusted content, and `domain/` holds plain code that never calls a model.
 
 ## 11. Proposed repository layout
 

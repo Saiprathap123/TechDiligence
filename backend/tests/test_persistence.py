@@ -15,10 +15,10 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from vendor_intelligence import auth
-from vendor_intelligence.api import app
-from vendor_intelligence.auth import TokenVerifier
-from vendor_intelligence.database import Base
+from vendor_intelligence.api import auth
+from vendor_intelligence.api.auth import TokenVerifier
+from vendor_intelligence.api.main import app
+from vendor_intelligence.storage.database import Base
 
 pytestmark = pytest.mark.postgres
 OWNER = uuid4()
@@ -137,9 +137,9 @@ def test_cleanup_metadata_preserves_retired_tables_without_schema_changes(databa
 
 
 def test_existing_project_data_remains_after_chat_activity(database):
-    from vendor_intelligence.chat_contracts import ChatRequest
-    from vendor_intelligence.chat_store import ChatStore
-    from vendor_intelligence.legacy_models import Project
+    from vendor_intelligence.domain.chat_contracts import ChatRequest
+    from vendor_intelligence.storage.chat_store import ChatStore
+    from vendor_intelligence.storage.legacy_models import Project
 
     with Session(database) as session, session.begin():
         project = Project(owner_id=OWNER, name="Existing personal project")

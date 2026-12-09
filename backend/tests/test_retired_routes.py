@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from vendor_intelligence.api import app
+from vendor_intelligence.api.main import app
 
 
 def test_superseded_project_draft_and_scope_routes_are_not_exposed():

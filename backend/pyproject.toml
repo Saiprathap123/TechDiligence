@@ -43,6 +43,8 @@ markers = ["postgres: requires real PostgreSQL with schema-create permission"]
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+# Spikes are throwaway experiments that need extra, non-project dependencies.
+extend-exclude = ["spikes"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

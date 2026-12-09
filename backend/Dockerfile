@@ -7,4 +7,4 @@ RUN uv sync --frozen --no-dev
 COPY alembic.ini ./
 COPY migrations ./migrations
 EXPOSE 8000
-CMD [".venv/bin/uvicorn", "vendor_intelligence.api:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD [".venv/bin/uvicorn", "vendor_intelligence.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

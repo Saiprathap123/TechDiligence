@@ -112,15 +112,60 @@ class Finding(ProposedFinding):
     confidence: Literal["limited", "moderate"]
 
 
+class ReportPoint(StrictModel):
+    """One statement in the report. It stands only if it cites verified findings."""
+
+    text: str = Field(min_length=1, max_length=400)
+    finding_refs: list[str] = Field(description="vendor_id/requirement_id it rests on")
+
+
 class Recommendation(StrictModel):
     preferred_vendor_id: str | None
     rationale: str = Field(min_length=1, max_length=1000)
-    finding_refs: list[str] = Field(max_length=12, description="vendor_id/requirement_id")
+    finding_refs: list[str] = Field(description="vendor_id/requirement_id")
+    tradeoffs: list[ReportPoint] = Field(default_factory=list)
+    risks: list[ReportPoint] = Field(default_factory=list)
+    would_change: list[ReportPoint] = Field(
+        default_factory=list, description="Evidence that would change the decision"
+    )
+
+
+class UnknownItem(StrictModel):
+    vendor_id: str
+    requirement_id: str
+    verdict: Literal["unknown", "conflicting"]
+    reason: str
+
+
+class SourceRef(StrictModel):
+    url: str = Field(max_length=2048)
+    vendor_id: str
+    source_type: SourceType
+    retrieved_at: datetime
+    evidence_ids: list[str]
 
 
 class SynthesisCheck(StrictModel):
     faithful: bool
     reason: str = Field(min_length=1, max_length=350)
+
+
+class FollowUp(StrictModel):
+    """The lead's decision about one unresolved requirement of one candidate."""
+
+    vendor_id: str = Field(max_length=40)
+    requirement_id: str = Field(max_length=40)
+    action: Literal["retry", "accept_unknown"]
+    angle: str = Field(
+        max_length=300,
+        description="For retry: a concrete new source or search angle, different from what "
+        "was already tried. Empty when accepting unknown.",
+    )
+    reason: str = Field(min_length=1, max_length=200)
+
+
+class GapReview(StrictModel):
+    decisions: list[FollowUp] = Field(max_length=40)
 
 
 class CostEstimate(StrictModel):
@@ -148,8 +193,13 @@ class Report(StrictModel):
     review_status: Literal["pending", "accepted"] = "pending"
     research_status: Literal["complete", "incomplete"] = "complete"
     context: list[str] = Field(default_factory=list)
+    follow_up_rounds: int = 0
     cost_estimates: list[CostEstimate] = Field(default_factory=list)
     budget_cap_usd: float | None = None
+    decision: Literal["recommend", "conditional", "abstain"] = "abstain"
+    conditions: list[str] = Field(default_factory=list)
+    unknowns: list[UnknownItem] = Field(default_factory=list)
+    sources: list[SourceRef] = Field(default_factory=list)
 
 
 def check_finding(finding: Finding, evidence: list[Evidence]) -> Finding:

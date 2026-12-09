@@ -2,9 +2,9 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
-from vendor_intelligence.chat_api import router as chat_router
-from vendor_intelligence.chat_store import ConversationNotFound
-from vendor_intelligence.database import PersistenceUnavailable
+from vendor_intelligence.api.chat import router as chat_router
+from vendor_intelligence.storage.chat_store import ConversationNotFound
+from vendor_intelligence.storage.database import PersistenceUnavailable
 
 app = FastAPI(
     title="AI Technical Vendor Intelligence",

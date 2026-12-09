@@ -1,6 +1,6 @@
 import pytest
 
-from vendor_intelligence.pricing import (
+from vendor_intelligence.domain.pricing import (
     Factor,
     PricePlan,
     Quantity,

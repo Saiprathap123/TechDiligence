@@ -13,9 +13,9 @@ from typing import Any, TypeVar, cast
 from anthropic import AsyncAnthropicBedrock
 from pydantic import BaseModel
 
-from vendor_intelligence.chat_contracts import ChatMessage
-from vendor_intelligence.intake import DecisionEnvelope, IntakeState, UnderstandingDecision
-from vendor_intelligence.model_errors import ModelRefusal
+from vendor_intelligence.domain.chat_contracts import ChatMessage
+from vendor_intelligence.domain.intake import DecisionEnvelope, IntakeState, UnderstandingDecision
+from vendor_intelligence.providers.errors import ModelRefusal
 
 T = TypeVar("T", bound=BaseModel)
 AGENT_MAX_TOKENS = 8000
@@ -102,7 +102,13 @@ def from_claude_message(response: Any) -> dict[str, Any]:
 
 def usage_of(response: Any) -> dict[str, int]:
     usage = response.usage
-    return {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens}
+    counts = {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens}
+    # Cache reads and writes are billed differently, so they are reported separately.
+    for key in ("cache_read_input_tokens", "cache_creation_input_tokens"):
+        value = getattr(usage, key, None)
+        if value:
+            counts[key] = value
+    return counts
 
 
 class BedrockProvider:
@@ -112,8 +118,9 @@ class BedrockProvider:
         self.model, self.region, self.effort = model, region, effort
 
     def _client(self) -> AsyncAnthropicBedrock:
-        # No SDK retries: a throttle surfaces as a visible quota error, like every provider.
-        return AsyncAnthropicBedrock(aws_region=self.region, max_retries=0, timeout=900)
+        # The SDK retries transient failures (connection errors, 429, 5xx) with backoff, a
+        # bounded number of times; anything still failing surfaces as a visible error.
+        return AsyncAnthropicBedrock(aws_region=self.region, max_retries=2, timeout=900)
 
     async def agent_step(
         self,
@@ -125,7 +132,12 @@ class BedrockProvider:
             response = await client.messages.create(
                 model=self.model,
                 max_tokens=AGENT_MAX_TOKENS,
-                system=system,
+                # The system prompt and tool definitions are identical on every step, so
+                # cache them: later steps read them at a fraction of the input price.
+                system=cast(
+                    Any,
+                    [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+                ),
                 messages=cast(Any, to_claude_messages(messages)),
                 tools=cast(Any, to_claude_tools(tools)),
                 thinking=cast(Any, {"type": "between_tools"}),
@@ -139,7 +151,7 @@ class BedrockProvider:
         data: dict[str, Any],
         schema: type[T],
     ) -> tuple[T, dict[str, int]]:
-        from vendor_intelligence.research import PROMPTS
+        from vendor_intelligence.agents.prompts import PROMPTS
 
         return await self._structured(PROMPTS[task], json.dumps(data, ensure_ascii=False), schema)
 
@@ -148,7 +160,7 @@ class BedrockProvider:
         messages: list[ChatMessage],
         state: IntakeState | None,
     ) -> tuple[UnderstandingDecision, dict[str, int]]:
-        from vendor_intelligence.chat_agent import SYSTEM_PROMPT
+        from vendor_intelligence.agents.chat import SYSTEM_PROMPT
 
         data = {
             "current_brief": state.model_dump(mode="json") if state else None,

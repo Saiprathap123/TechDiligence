@@ -1,8 +1,8 @@
 from alembic import context
 
-from vendor_intelligence.chat_models import Base as ChatBase
-from vendor_intelligence.database import database_url, get_engine
-from vendor_intelligence.legacy_models import Base as LegacyBase
+from vendor_intelligence.storage.chat_models import Base as ChatBase
+from vendor_intelligence.storage.database import database_url, get_engine
+from vendor_intelligence.storage.legacy_models import Base as LegacyBase
 
 # Register active and retired table mappings so autogeneration preserves old data.
 assert ChatBase is LegacyBase

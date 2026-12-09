@@ -26,11 +26,12 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import create_engine
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from vendor_intelligence import auth, chat_api
-from vendor_intelligence.api import app
-from vendor_intelligence.auth import TokenVerifier
-from vendor_intelligence.database import get_engine
-from vendor_intelligence.intake import UnderstandingDecision
+from vendor_intelligence.api import auth
+from vendor_intelligence.api import chat as chat_api
+from vendor_intelligence.api.auth import TokenVerifier
+from vendor_intelligence.api.main import app
+from vendor_intelligence.domain.intake import UnderstandingDecision
+from vendor_intelligence.storage.database import get_engine
 
 ISSUER = "https://synthetic-auth.example/auth/v1"
 ORIGIN = os.environ.get("BROWSER_TEST_ORIGIN", "http://127.0.0.1:3000")

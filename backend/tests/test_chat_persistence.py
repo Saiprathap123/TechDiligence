@@ -8,10 +8,10 @@ from chat_fakes import response as model_response
 from sqlalchemy import event, func, inspect, select, text
 from sqlalchemy.orm import Session
 
-from vendor_intelligence.api import app
-from vendor_intelligence.chat_api import get_provider, get_sources
-from vendor_intelligence.database import PersistenceUnavailable
-from vendor_intelligence.intake import UnderstandingDecision
+from vendor_intelligence.api.chat import get_provider, get_sources
+from vendor_intelligence.api.main import app
+from vendor_intelligence.domain.intake import UnderstandingDecision
+from vendor_intelligence.storage.database import PersistenceUnavailable
 
 pytestmark = pytest.mark.postgres
 
@@ -28,7 +28,7 @@ def chat_clients(database, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def provider(database, monkeypatch):
-    monkeypatch.setattr("vendor_intelligence.chat_api.get_engine", lambda: database)
+    monkeypatch.setattr("vendor_intelligence.api.chat.get_engine", lambda: database)
 
     class Provider(SyntheticResearchModel):
         model = "synthetic-model"
@@ -79,14 +79,14 @@ def test_current_history_fails_closed_when_database_is_unavailable(clients, monk
     def unavailable():
         raise PersistenceUnavailable
 
-    monkeypatch.setattr("vendor_intelligence.chat_api.get_engine", unavailable)
+    monkeypatch.setattr("vendor_intelligence.api.chat.get_engine", unavailable)
     response = clients[0].get("/api/v1/chat/conversations")
     assert response.status_code == 503
     assert response.json() == {"detail": "Persistence is unavailable"}
 
 
 def test_review_state_survives_reload_and_replay_returns_its_original_version(clients, database):
-    from vendor_intelligence.chat_models import ChatRun, Conversation
+    from vendor_intelligence.storage.chat_models import ChatRun, Conversation
 
     class Provider(SyntheticResearchModel):
         model = "synthetic-model"
@@ -149,10 +149,10 @@ def test_review_state_survives_reload_and_replay_returns_its_original_version(cl
         assert session.scalar(select(Conversation)).intake["phase"] == "completed"
         runs = session.scalars(select(ChatRun)).all()
         research_run = next(item for item in runs if item.report)
-        # 16 routed calls (plan, usage extraction because the brief states a number,
-        # 2 x 5 agent steps, 2 verify, synthesize, check), each recorded as started +
-        # completed.
-        assert len(research_run.steps) == 32
+        # 17 routed calls (plan, usage extraction because the brief states a number,
+        # 2 x 5 agent steps, 2 verify, the lead's review of the one unresolved cell, synthesize,
+        # check), each recorded as started + completed.
+        assert len(research_run.steps) == 34
         assert all(
             item["selected_provider"] == "synthetic"
             for item in research_run.steps
@@ -162,7 +162,7 @@ def test_review_state_survives_reload_and_replay_returns_its_original_version(cl
 
 
 def test_signed_in_chat_is_automatic_owned_and_idempotent(clients, database):
-    from vendor_intelligence.chat_models import ChatActivity, ChatRun, Conversation
+    from vendor_intelligence.storage.chat_models import ChatActivity, ChatRun, Conversation
 
     client, other = clients
     payload = {"request_id": str(uuid4()), "message": "Compare databases"}
@@ -208,7 +208,7 @@ def test_signed_in_chat_is_automatic_owned_and_idempotent(clients, database):
 
 
 def test_audit_failure_rolls_back_before_calling_the_provider(clients, database):
-    from vendor_intelligence.chat_models import ChatActivity, ChatRun, Conversation
+    from vendor_intelligence.storage.chat_models import ChatActivity, ChatRun, Conversation
 
     def break_audit(mapper, connection, target):
         target.event_type = "invalid"
@@ -233,7 +233,7 @@ def test_audit_failure_rolls_back_before_calling_the_provider(clients, database)
 def test_followup_uses_server_history_and_route_is_committed_before_call(clients, database):
     from test_persistence import OWNER
 
-    from vendor_intelligence.chat_models import ChatRun
+    from vendor_intelligence.storage.chat_models import ChatRun
 
     seen = []
 
@@ -282,9 +282,9 @@ def test_cancellation_closes_provider_and_records_cancelled_run(database):
 
     from test_persistence import OWNER
 
-    from vendor_intelligence.chat_api import chat
-    from vendor_intelligence.chat_contracts import ChatRequest
-    from vendor_intelligence.chat_models import ChatActivity, ChatRun
+    from vendor_intelligence.api.chat import chat
+    from vendor_intelligence.domain.chat_contracts import ChatRequest
+    from vendor_intelligence.storage.chat_models import ChatActivity, ChatRun
 
     closed = []
 
@@ -359,9 +359,9 @@ def test_chat_tables_have_no_browser_grants_and_migration_is_additive(database):
 def test_active_run_is_enforced_and_turns_are_uncapped(clients, database):
     from test_persistence import OWNER
 
-    from vendor_intelligence.chat_contracts import ChatRequest
-    from vendor_intelligence.chat_models import ChatRun
-    from vendor_intelligence.chat_store import ChatStore
+    from vendor_intelligence.domain.chat_contracts import ChatRequest
+    from vendor_intelligence.storage.chat_models import ChatRun
+    from vendor_intelligence.storage.chat_store import ChatStore
 
     store = ChatStore(database)
     first = store.prepare(OWNER, ChatRequest(request_id=uuid4(), message="First"), {})
@@ -390,9 +390,9 @@ def test_active_run_is_enforced_and_turns_are_uncapped(clients, database):
 def test_existing_ten_turn_conversation_can_finish_with_an_owned_recap(clients, database):
     from test_persistence import OWNER
 
-    from vendor_intelligence.chat_contracts import ChatRequest
-    from vendor_intelligence.chat_models import ChatRun
-    from vendor_intelligence.chat_store import ChatStore
+    from vendor_intelligence.domain.chat_contracts import ChatRequest
+    from vendor_intelligence.storage.chat_models import ChatRun
+    from vendor_intelligence.storage.chat_store import ChatStore
 
     store = ChatStore(database)
     conversation_id = None

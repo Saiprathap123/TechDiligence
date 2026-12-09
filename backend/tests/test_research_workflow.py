@@ -3,18 +3,20 @@ from uuid import uuid4
 
 from chat_fakes import ScriptedResearcher
 
-from vendor_intelligence.intake import Brief, BriefItem, IntakeState
-from vendor_intelligence.research import ResearchContext, research_graph
-from vendor_intelligence.research_contracts import (
+from vendor_intelligence.domain.contracts import (
     Candidate,
     Criterion,
     Recommendation,
+    Requirement,
     ResearchPlan,
     SynthesisCheck,
     Verification,
     Verifications,
 )
-from vendor_intelligence.research_sources import Page
+from vendor_intelligence.domain.intake import Brief, BriefItem, IntakeState
+from vendor_intelligence.graph.state import ResearchContext
+from vendor_intelligence.graph.workflow import research_graph
+from vendor_intelligence.tools.fetch import Page
 
 
 class Model(ScriptedResearcher):
@@ -49,14 +51,29 @@ class Model(ScriptedResearcher):
                     )
                 ]
             )
+        elif task == "review":
+            from vendor_intelligence.domain.contracts import FollowUp, GapReview
+
+            value = GapReview(
+                decisions=[
+                    FollowUp(
+                        vendor_id=item["vendor_id"],
+                        requirement_id=item["requirement_id"],
+                        action="accept_unknown",
+                        angle="",
+                        reason="Accepted.",
+                    )
+                    for item in data["gaps"]
+                ]
+            )
         elif task == "extract_usage":
-            from vendor_intelligence.pricing import UsageScenario
+            from vendor_intelligence.domain.pricing import UsageScenario
 
             value = UsageScenario(
                 quantities=[], seats=None, budget_cap_usd_per_month=None, budget_requirement_id=None
             )
         elif task == "verify_pricing":
-            from vendor_intelligence.pricing import PlanCheck, PlanChecks
+            from vendor_intelligence.domain.pricing import PlanCheck, PlanChecks
 
             value = PlanChecks(
                 checks=[
@@ -114,9 +131,10 @@ def test_parallel_research_verification_matrix_and_review_gate():
         assert report.findings[1].verdict == "unknown"
         assert report.review_status == "pending"
         assert report.evidence[0].supporting_excerpt == "Self-hosting is supported."
-        # plan + 2x(search, fetch, read, record, finish) + 2 verify + synthesize + check
-        assert len([item for item in calls if item["status"] == "started"]) == 15
-        assert context.calls == 15
+        # plan + 2x(search, fetch, read, record, finish) + 2 verify + the lead's review of the
+        # one unresolved cell (the second candidate's finding is rejected) + synthesize + check
+        assert len([item for item in calls if item["status"] == "started"]) == 16
+        assert context.calls == 16
         started = [item for item in calls if item["status"] == "started"]
         assert sum(item["task_type"] == "researcher_step" for item in started) == 10
         assert {item["selected_provider"] for item in started} == {"synthetic"}
@@ -191,54 +209,54 @@ def test_verification_failure_explains_quota_and_remains_incomplete():
 def test_cancelling_before_admission_does_not_reserve_future_capacity(monkeypatch):
     import pytest
 
-    from vendor_intelligence import chat_agent
+    from vendor_intelligence.providers import admission as admission
 
     monkeypatch.setenv("GROQ_MIN_CALL_INTERVAL_SECONDS", "15")
-    monkeypatch.setattr(chat_agent, "_next_model_call", 115.0)
-    monkeypatch.setattr(chat_agent.time, "monotonic", lambda: 100.0)
+    monkeypatch.setattr(admission, "_next_model_call", 115.0)
+    monkeypatch.setattr(admission.time, "monotonic", lambda: 100.0)
 
     async def cancelled(delay):
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(chat_agent.asyncio, "sleep", cancelled)
+    monkeypatch.setattr(admission.asyncio, "sleep", cancelled)
 
     async def run():
         with pytest.raises(asyncio.CancelledError):
-            await chat_agent.wait_for_model_slot()
+            await admission.wait_for_model_slot()
 
     asyncio.run(run())
-    assert chat_agent._next_model_call == 115.0
+    assert admission._next_model_call == 115.0
 
 
 def test_provider_token_headers_delay_admission_until_capacity_recovers(monkeypatch):
-    from vendor_intelligence import chat_agent
+    from vendor_intelligence.providers import admission as admission
 
-    monkeypatch.setattr(chat_agent.time, "monotonic", lambda: 100.0)
-    monkeypatch.setattr(chat_agent, "_next_model_call", 115.0)
-    chat_agent.observe_quota_headers(
+    monkeypatch.setattr(admission.time, "monotonic", lambda: 100.0)
+    monkeypatch.setattr(admission, "_next_model_call", 115.0)
+    admission.observe_quota_headers(
         {
             "x-ratelimit-limit-tokens": "8000",
             "x-ratelimit-remaining-tokens": "1200",
             "x-ratelimit-reset-tokens": "32.5s",
         }
     )
-    assert chat_agent._next_model_call >= 132.5
+    assert admission._next_model_call >= 132.5
 
 
 def test_admitted_model_exception_releases_provider_slot(monkeypatch):
     import pytest
 
-    from vendor_intelligence import chat_agent
+    from vendor_intelligence.providers import admission as admission
 
-    monkeypatch.setattr(chat_agent, "_next_model_call", 0.0)
-    monkeypatch.setattr(chat_agent, "_model_inflight", False)
+    monkeypatch.setattr(admission, "_next_model_call", 0.0)
+    monkeypatch.setattr(admission, "_model_inflight", False)
 
     async def run():
         with pytest.raises(ValueError):
-            async with chat_agent.model_admission():
-                assert chat_agent._model_inflight
+            async with admission.model_admission():
+                assert admission._model_inflight
                 raise ValueError("synthetic failure")
-        assert not chat_agent._model_inflight
+        assert not admission._model_inflight
 
     asyncio.run(run())
 
@@ -424,7 +442,7 @@ def test_a_paraphrased_criterion_falls_back_to_the_full_requirement_instead_of_a
 
 
 def test_duplicate_candidates_and_missing_criteria_are_repaired_not_fatal():
-    from vendor_intelligence.research_contracts import Candidate, Criterion, ResearchPlan
+    from vendor_intelligence.domain.contracts import Candidate, Criterion, ResearchPlan
 
     class Sloppy(Model):
         async def generate(self, task, data, schema):
@@ -578,7 +596,7 @@ def test_identity_uses_the_vendor_company_and_a_disclosure_does_not_mark_researc
 
 
 def usage_scenario(**changes):
-    from vendor_intelligence.pricing import Factor, Quantity, UsageScenario
+    from vendor_intelligence.domain.pricing import Factor, Quantity, UsageScenario
 
     base = {
         "quantities": [
@@ -655,7 +673,7 @@ def test_a_price_plan_the_verifier_rejects_is_not_used():
             if task == "extract_usage":
                 return usage_scenario(quantities=[]), {}
             if task == "verify_pricing":
-                from vendor_intelligence.pricing import PlanCheck, PlanChecks
+                from vendor_intelligence.domain.pricing import PlanCheck, PlanChecks
 
                 return PlanChecks(
                     checks=[PlanCheck(plan="Pro", supported=False, reason="Price not stated.")]
@@ -675,8 +693,8 @@ def test_a_price_plan_the_verifier_rejects_is_not_used():
 
 
 def test_numbers_the_buyer_never_stated_are_discarded():
-    from vendor_intelligence.pricing import Factor, Quantity
-    from vendor_intelligence.research import verified_numbers
+    from vendor_intelligence.agents.cost import verified_numbers
+    from vendor_intelligence.domain.pricing import Factor, Quantity
 
     scenario = usage_scenario(
         quantities=[
@@ -740,12 +758,12 @@ def test_many_priced_plans_never_overflow_the_evidence_a_finding_may_cite():
 
 
 def test_a_pricing_failure_never_destroys_the_report(monkeypatch):
-    import vendor_intelligence.research as research
+    from vendor_intelligence.agents import cost
 
     def broken(*args, **kwargs):
         raise RuntimeError("calculator bug")
 
-    monkeypatch.setattr(research, "estimate", broken)
+    monkeypatch.setattr(cost, "estimate", broken)
 
     class Pricing(Model):
         def plans_for(self, vendor_id, requirements):
@@ -766,3 +784,471 @@ def test_a_pricing_failure_never_destroys_the_report(monkeypatch):
         assert any("Cost calculation was skipped" in item for item in report.limitations)
 
     asyncio.run(run())
+
+
+def test_a_researcher_that_crashes_keeps_what_it_had_already_recorded(monkeypatch):
+    from vendor_intelligence.agents import worker
+
+    original = worker.researcher_graph
+    crash_all = False
+
+    class CrashesAfterRecording:
+        async def astream(self, graph_input, *args, **kwargs):
+            workspace = graph_input["workspace"]
+            if graph_input["candidate"].id == "v1":
+                page_id = workspace.store.add(
+                    Page("https://example.com/docs", "Self-hosting is supported.", "a" * 64,
+                         "official_documentation")
+                )
+                workspace.store.read(page_id, 0, 1)
+                workspace.ledger["r1"] = {
+                    "claim": "Self-hosting is supported.",
+                    "verdict": "met",
+                    "passage_ids": [f"{page_id}:0"],
+                }
+            if graph_input["candidate"].id == "v1" or crash_all:
+                raise RuntimeError("the agent graph crashed")
+            async for event in original.astream(graph_input, *args, **kwargs):
+                yield event
+
+    monkeypatch.setattr(worker, "researcher_graph", CrashesAfterRecording())
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []}, context=ResearchContext(Model(), Sources())
+        )
+        report = result["report"]
+        kept = next(f for f in report.findings if f.vendor_id == "v1" and f.requirement_id == "r1")
+        assert kept.verdict == "met"
+        assert report.research_status == "incomplete"
+        assert any("v1" in item and "research incomplete" in item for item in report.limitations)
+
+    asyncio.run(run())
+
+
+def test_when_every_researcher_fails_the_report_still_arrives_with_unknowns(monkeypatch):
+    from vendor_intelligence.agents import worker
+
+    class AlwaysCrashes:
+        async def astream(self, *args, **kwargs):
+            raise RuntimeError("the agent graph crashed")
+            yield  # pragma: no cover - makes this an async generator
+
+    monkeypatch.setattr(worker, "researcher_graph", AlwaysCrashes())
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []}, context=ResearchContext(Model(), Sources())
+        )
+        report = result["report"]
+        assert all(row.verdict == "unknown" for row in report.findings)
+        assert report.research_status == "incomplete"
+
+    asyncio.run(run())
+
+
+def test_a_hung_researcher_is_cut_off_by_the_idle_timeout_and_the_run_continues():
+    import time
+
+    import vendor_intelligence.graph.workflow as research
+
+    class Hangs(Model):
+        async def agent_step(self, system, messages, tools):
+            if "v1" in messages[0]["content"]:
+                await asyncio.sleep(5)
+            return await super().agent_step(system, messages, tools)
+
+    graph = research.build_research_graph(researcher_idle_timeout=0.4)
+    calls = []
+
+    async def record(entry):
+        calls.append(entry)
+
+    async def run():
+        started = time.monotonic()
+        result = await graph.ainvoke(
+            {"intake": intake(), "bundles": []},
+            context=ResearchContext(Hangs(), Sources(), record=record),
+        )
+        assert time.monotonic() - started < 4  # the hang was cut off, not waited out
+        report = result["report"]
+        # Verification ran once: only the healthy candidate had findings to check, so exactly
+        # one verifier call means the step was not repeated for the failed worker.
+        assert [c["task_type"] for c in calls if c["status"] == "started"].count("verify") == 1
+        assert any("v1" in item and "no activity" in item for item in report.limitations)
+        healthy = next(f for f in report.findings if f.vendor_id == "v2")
+        assert healthy.requirement_id == "r1"  # the other candidate was unaffected
+        assert report.findings
+
+    asyncio.run(run())
+
+
+def test_finishing_without_recording_anything_is_rejected_once():
+    class Finishes(Model):
+        calls = {}
+
+        async def agent_step(self, system, messages, tools):
+            import json
+
+            vendor = "v1" if "vendor_id v1" in messages[0]["content"] else "v2"
+            Finishes.calls[vendor] = Finishes.calls.get(vendor, 0) + 1
+            message = {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": f"c{vendor}{Finishes.calls[vendor]}",
+                        "type": "function",
+                        "function": {"name": "finish", "arguments": json.dumps({})},
+                    }
+                ],
+            }
+            return message, {}
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []}, context=ResearchContext(Finishes(), Sources())
+        )
+        # First finish is refused (requirements unrecorded); the second is accepted.
+        assert Finishes.calls == {"v1": 2, "v2": 2}
+        assert all(row.verdict == "unknown" for row in result["report"].findings)
+
+    asyncio.run(run())
+
+
+def test_the_spending_requirement_does_not_block_finishing():
+    class Pricing(Model):
+        async def generate(self, task, data, schema):
+            if task == "extract_usage":
+                return usage_scenario(quantities=[]), {}
+            return await super().generate(task, data, schema)
+
+    async def run():
+        context = ResearchContext(Pricing(), Sources())
+        await research_graph.ainvoke(
+            {"intake": brief_state(*PRICING_BRIEF), "bundles": []}, context=context
+        )
+        # plan, usage, 2 x (search, fetch, read, record r1, finish), 2 verify and the lead's
+        # review of the second candidate's rejected r1. There is no recommendation step because
+        # r2 stays unknown, and no extra "finish" retry because r2 is the spending requirement
+        # the application computes (that would make 17).
+        assert context.calls == 15
+
+    asyncio.run(run())
+
+
+# ---- gap loop: verification, lead review, focused follow-up research ----
+
+
+def two_requirements():
+    return brief_state(
+        ("Hosting", "Must support self-hosting", "constraint"),
+        ("Retention", "Must keep data for 30 days", "constraint"),
+    )
+
+
+class GapLoopModel(Model):
+    """Round one answers only the first requirement; follow-ups answer what they are given."""
+
+    reviews = 0
+    verifies = 0
+
+    def __init__(self, decisions="retry"):
+        self.decisions = decisions
+
+    async def generate(self, task, data, schema):
+        from vendor_intelligence.domain.contracts import (
+            FollowUp,
+            GapReview,
+            Verification,
+            Verifications,
+        )
+
+        if task == "review":
+            self.reviews += 1
+            return GapReview(
+                decisions=[
+                    FollowUp(
+                        vendor_id=item["vendor_id"],
+                        requirement_id=item["requirement_id"],
+                        action=self.decisions,
+                        angle="look for the retention settings in the data-management docs"
+                        if self.decisions == "retry"
+                        else "",
+                        reason="Because.",
+                    )
+                    for item in data["gaps"]
+                ]
+            ), {}
+        if task == "verify":
+            self.verifies += 1
+            return Verifications(
+                checks=[
+                    Verification(
+                        requirement_id=item["requirement_id"],
+                        claim_supported=True,
+                        verdict_supported=True,
+                        reason="Supported.",
+                    )
+                    for item in data["findings"]
+                ]
+            ), {}
+        return await super().generate(task, data, schema)
+
+
+def test_unresolved_requirements_get_a_focused_follow_up_that_resolves_them():
+    model = GapLoopModel()
+    tasks = []
+
+    async def record(entry):
+        if entry["status"] == "started":
+            tasks.append(entry["task_type"])
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": two_requirements(), "bundles": []},
+            context=ResearchContext(model, Sources(), record=record),
+        )
+        report = result["report"]
+        rows = {(f.vendor_id, f.requirement_id): f.verdict for f in report.findings}
+        assert set(rows.values()) == {"met"} and len(rows) == 4
+        assert report.follow_up_rounds == 1
+        assert model.reviews == 1
+        # Round one verifies r1 for each candidate; the follow-up verifies only the new r2
+        # findings, so r1 is not verified a second time.
+        assert model.verifies == 4
+        assert any("follow-up" in item.lower() for item in report.limitations)
+
+    asyncio.run(run())
+
+
+def test_a_round_that_resolves_nothing_ends_the_loop():
+    class Stuck(GapLoopModel):
+        def findings_for(self, vendor_id, requirements):
+            # The first round answers r1; the follow-up answers nothing at all.
+            return super().findings_for(vendor_id, requirements) if len(requirements) > 1 else []
+
+    model = Stuck()
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": two_requirements(), "bundles": []},
+            context=ResearchContext(model, Sources()),
+        )
+        report = result["report"]
+        assert model.reviews == 1  # one follow-up round; no progress, so no second review
+        assert report.follow_up_rounds == 1
+        assert {f.verdict for f in report.findings if f.requirement_id == "r2"} == {"unknown"}
+
+    asyncio.run(run())
+
+
+def test_gaps_the_lead_accepts_are_not_researched_again():
+    model = GapLoopModel(decisions="accept_unknown")
+    tasks = []
+
+    async def record(entry):
+        if entry["status"] == "started":
+            tasks.append(entry["task_type"])
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": two_requirements(), "bundles": []},
+            context=ResearchContext(model, Sources(), record=record),
+        )
+        assert result["report"].follow_up_rounds == 0
+        assert model.reviews == 1
+        # Two candidates, six steps each: r2 is unrecorded, so the first finish is refused.
+        assert tasks.count("researcher_step") == 12
+
+    asyncio.run(run())
+
+
+def test_the_round_limit_stops_a_loop_that_keeps_making_progress(monkeypatch):
+    from vendor_intelligence.graph import routing
+    from vendor_intelligence.limits import Limits
+
+    monkeypatch.setattr(routing, "LIMITS", Limits(max_gap_rounds=1))
+    model = GapLoopModel()
+    three = brief_state(
+        ("A", "Must support self-hosting", "constraint"),
+        ("B", "Must keep data for 30 days", "constraint"),
+        ("C", "Must offer single sign-on", "constraint"),
+    )
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": three, "bundles": []}, context=ResearchContext(model, Sources())
+        )
+        report = result["report"]
+        verdicts = {f.requirement_id: f.verdict for f in report.findings if f.vendor_id == "v1"}
+        # Round one answers r1; the single follow-up answers one more (r2); the limit leaves r3.
+        assert verdicts == {"r1": "met", "r2": "met", "r3": "unknown"}
+        assert model.reviews == 1 and report.follow_up_rounds == 1
+
+    asyncio.run(run())
+
+
+def test_a_failed_lead_review_never_destroys_the_report():
+    class ReviewBreaks(GapLoopModel):
+        async def generate(self, task, data, schema):
+            if task == "review":
+                raise RuntimeError("review failed")
+            return await super().generate(task, data, schema)
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": two_requirements(), "bundles": []},
+            context=ResearchContext(ReviewBreaks(), Sources()),
+        )
+        report = result["report"]
+        assert report.findings and report.follow_up_rounds == 0
+        notes = [item.lower() for item in report.limitations]
+        assert any("follow-up" in item and "skipped" in item for item in notes)
+
+    asyncio.run(run())
+
+
+def test_gaps_exclude_the_computed_budget_requirement_and_candidates_without_sources():
+    from vendor_intelligence.domain.contracts import Finding
+    from vendor_intelligence.domain.pricing import UsageScenario
+    from vendor_intelligence.graph.gaps import find_gaps
+    from vendor_intelligence.graph.state import Bundle
+
+    def finding(vendor, requirement, verdict="unknown"):
+        return Finding(
+            requirement_id=requirement,
+            vendor_id=vendor,
+            claim="c",
+            verdict=verdict,
+            evidence_ids=[],
+            verification_status="rejected",
+            verifier_reason="Insufficient verified evidence.",
+            confidence="limited",
+        )
+
+    requirements = [
+        Requirement(id="r1", text="a", kind="constraint"),
+        Requirement(id="r2", text="Spend under $50", kind="constraint"),
+    ]
+    scenario = UsageScenario(
+        quantities=[], seats=None, budget_cap_usd_per_month=50.0, budget_requirement_id="r2"
+    )
+    with_pages = Bundle(
+        Candidate(id="a", name="A", vendor="A", query="q"),
+        {"p1": Page("https://a.example/x", "text", "a" * 64, "official_documentation")},
+        [], [], [],
+    )
+    without_pages = Bundle(Candidate(id="b", name="B", vendor="B", query="q"), {}, [], [], [])
+    findings = [
+        finding("a", "r1"), finding("a", "r2"), finding("b", "r1"), finding("a", "r1", "met"),
+    ][:3]
+    gaps = find_gaps(findings, requirements, [with_pages, without_pages], scenario)
+    assert [(g.vendor_id, g.requirement_id) for g in gaps] == [("a", "r1")]
+
+
+def test_a_follow_up_replaces_a_candidates_bundle_instead_of_adding_a_second_one():
+    from vendor_intelligence.graph.state import Bundle, merge_bundles
+
+    candidate = Candidate(id="a", name="A", vendor="A", query="q")
+    first = Bundle(candidate, {}, [], [], ["old"])
+    second = Bundle(candidate, {}, [], [], ["new"])
+    other = Bundle(Candidate(id="b", name="B", vendor="B", query="q"), {}, [], [], [])
+    merged = merge_bundles([first, other], [second])
+    assert [(b.candidate.id, b.limitations) for b in merged] == [("a", ["new"]), ("b", [])]
+
+
+def test_a_search_service_failure_is_named_in_the_report_not_blamed_on_the_vendor():
+    from vendor_intelligence.tools.search import SearchUnavailable
+
+    class RateLimited(Sources):
+        async def search(self, query, candidate=None):
+            raise SearchUnavailable("The search service's free rate limit was reached.")
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []},
+            context=ResearchContext(Model(), RateLimited()),
+        )
+        notes = result["report"].limitations
+        assert any("rate limit" in item for item in notes)
+        assert all(row.verdict == "unknown" for row in result["report"].findings)
+
+    asyncio.run(run())
+
+
+def test_the_report_carries_unknowns_sources_and_a_decision():
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []}, context=ResearchContext(Model(), Sources())
+        )
+        report = result["report"]
+        assert report.decision == "recommend"
+        assert report.conditions == []
+        assert [(u.vendor_id, u.verdict) for u in report.unknowns] == [("v2", "unknown")]
+        assert [(s.vendor_id, s.url) for s in report.sources] == [
+            ("v1", "https://example.com/docs"),
+            ("v2", "https://example.com/docs"),
+        ]
+
+    asyncio.run(run())
+
+
+def test_tradeoffs_without_a_real_citation_are_left_out_and_the_rest_are_kept():
+    from vendor_intelligence.domain.contracts import ReportPoint
+
+    class WithPoints(Model):
+        async def generate(self, task, data, schema):
+            if task == "synthesize":
+                return Recommendation(
+                    preferred_vendor_id="v1",
+                    rationale="Supported fit.",
+                    finding_refs=["v1/r1"],
+                    tradeoffs=[
+                        ReportPoint(text="Self-hosting is verified.", finding_refs=["v1/r1"]),
+                        ReportPoint(text="Invented claim.", finding_refs=["v9/r9"]),
+                    ],
+                    risks=[ReportPoint(text="No citation.", finding_refs=[])],
+                ), {}
+            return await super().generate(task, data, schema)
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []}, context=ResearchContext(WithPoints(), Sources())
+        )
+        report = result["report"]
+        assert [p.text for p in report.recommendation.tradeoffs] == ["Self-hosting is verified."]
+        assert report.recommendation.risks == []
+        assert any("2 tradeoff, risk or decision-change" in item for item in report.limitations)
+
+    asyncio.run(run())
+
+
+def test_an_abstention_lists_the_evidence_that_would_change_it():
+    class FailedSources(Sources):
+        async def fetch(self, url, name):
+            raise ValueError("blocked")
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []},
+            context=ResearchContext(Model(), FailedSources()),
+        )
+        report = result["report"]
+        assert report.decision == "abstain"
+        assert len(report.unknowns) == 2
+        points = report.recommendation.would_change
+        assert [p.finding_refs for p in points] == [["v1/r1"], ["v2/r1"]]
+        assert all(p.text.startswith("Verified evidence for") for p in points)
+
+    asyncio.run(run())
+
+
+def test_groq_strict_schemas_list_every_property_as_required():
+    from vendor_intelligence.providers.groq import strict_schema
+
+    schema = strict_schema(Recommendation.model_json_schema())
+    assert set(schema["required"]) == set(schema["properties"])
+    assert {"tradeoffs", "risks", "would_change"} <= set(schema["required"])
+    point = schema["$defs"]["ReportPoint"]
+    assert set(point["required"]) == set(point["properties"])

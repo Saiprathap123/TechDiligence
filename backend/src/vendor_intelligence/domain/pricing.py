@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from vendor_intelligence.research_contracts import CostEstimate, StrictModel
+from vendor_intelligence.domain.contracts import CostEstimate, StrictModel
 
 DAYS_PER_MONTH = 30  # stated assumption; shown in every estimate that uses it
 WEEKS_PER_MONTH = 52 / 12

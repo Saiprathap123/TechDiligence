@@ -2,11 +2,11 @@ import json
 
 import pytest
 
-from vendor_intelligence.research_sources import public_target, visible_text
+from vendor_intelligence.tools.fetch import public_target, visible_text
 
 
 def test_official_url_must_belong_to_the_verified_domain_without_spoofing():
-    from vendor_intelligence.research_sources import url_is_official
+    from vendor_intelligence.tools.hosts import url_is_official
 
     assert url_is_official("https://opentelemetry.io/docs/", "opentelemetry.io")
     assert url_is_official("https://docs.pinecone.io/guides", "pinecone.io")
@@ -19,7 +19,7 @@ def test_official_url_must_belong_to_the_verified_domain_without_spoofing():
 
 
 def test_shared_hosting_domains_never_extend_trust_to_sibling_subdomains():
-    from vendor_intelligence.research_sources import host_belongs
+    from vendor_intelligence.tools.hosts import host_belongs
 
     assert host_belongs("acme.github.io", "acme.github.io")
     assert not host_belongs("acme.github.io", "attacker.acme.github.io")
@@ -32,7 +32,7 @@ HOMEPAGE = b'<html><a href="https://github.com/DataDog">Code</a></html>'
 def fake_network(monkeypatch, *, blog, homepage=b"<html></html>"):
     calls = []
     monkeypatch.setattr(
-        "vendor_intelligence.research_sources.public_target", lambda url: ("h", "1", "/")
+        "vendor_intelligence.tools.fetch.public_target", lambda url: ("h", "1", "/")
     )
 
     def request(url, *args, **kwargs):
@@ -45,12 +45,12 @@ def fake_network(monkeypatch, *, blog, homepage=b"<html></html>"):
             return 200, "application/json", json.dumps({"blog": blog}).encode()
         return 200, "text/html", homepage
 
-    monkeypatch.setattr("vendor_intelligence.research_sources._request", request)
+    monkeypatch.setattr("vendor_intelligence.tools.fetch.request", request)
     return calls
 
 
 def test_domain_is_verified_only_when_homepage_and_github_org_point_at_each_other(monkeypatch):
-    from vendor_intelligence.research_sources import verify_official_domain
+    from vendor_intelligence.tools.identity import verify_official_domain
 
     fake_network(monkeypatch, blog="https://www.datadoghq.com")
     assert (
@@ -60,7 +60,7 @@ def test_domain_is_verified_only_when_homepage_and_github_org_point_at_each_othe
 
 
 def test_one_way_claims_and_unrelated_sites_are_not_verified(monkeypatch):
-    from vendor_intelligence.research_sources import verify_official_domain
+    from vendor_intelligence.tools.identity import verify_official_domain
 
     # The organization's website field points elsewhere: no reciprocal link.
     fake_network(monkeypatch, blog="https://example.org")
@@ -71,10 +71,10 @@ def test_one_way_claims_and_unrelated_sites_are_not_verified(monkeypatch):
 
 
 def test_github_failure_leaves_identity_unverified(monkeypatch):
-    from vendor_intelligence.research_sources import verify_official_domain
+    from vendor_intelligence.tools.identity import verify_official_domain
 
     monkeypatch.setattr(
-        "vendor_intelligence.research_sources.public_target", lambda url: ("h", "1", "/")
+        "vendor_intelligence.tools.fetch.public_target", lambda url: ("h", "1", "/")
     )
 
     def request(url, *args, **kwargs):
@@ -84,7 +84,7 @@ def test_github_failure_leaves_identity_unverified(monkeypatch):
             return 403, "application/json", b"{}"
         return 200, "text/html", HOMEPAGE
 
-    monkeypatch.setattr("vendor_intelligence.research_sources._request", request)
+    monkeypatch.setattr("vendor_intelligence.tools.fetch.request", request)
     assert verify_official_domain("Datadog", ["https://www.datadoghq.com/"]) is None
 
 
@@ -127,11 +127,11 @@ def test_text_extraction_excludes_scripts_styles_and_hidden_elements():
 
 
 def test_robots_disallow_stops_before_fetching_source(monkeypatch):
-    from vendor_intelligence.research_sources import fetch_page
+    from vendor_intelligence.tools.fetch import fetch_page
 
     calls = []
     monkeypatch.setattr(
-        "vendor_intelligence.research_sources.public_target",
+        "vendor_intelligence.tools.fetch.public_target",
         lambda url: ("example.com", "93.184.216.34", "/docs"),
     )
 
@@ -139,18 +139,18 @@ def test_robots_disallow_stops_before_fetching_source(monkeypatch):
         calls.append(url)
         return 200, "text/plain", b"User-agent: *\nDisallow: /"
 
-    monkeypatch.setattr("vendor_intelligence.research_sources._request", request)
+    monkeypatch.setattr("vendor_intelligence.tools.fetch.request", request)
     with pytest.raises(ValueError, match="Robots"):
         fetch_page("https://example.com/docs", None)
     assert calls == ["https://example.com/robots.txt"]
 
 
 def test_redirect_is_not_followed(monkeypatch):
-    from vendor_intelligence.research_sources import fetch_page
+    from vendor_intelligence.tools.fetch import fetch_page
 
     calls = []
     monkeypatch.setattr(
-        "vendor_intelligence.research_sources.public_target",
+        "vendor_intelligence.tools.fetch.public_target",
         lambda url: ("example.com", "93.184.216.34", "/docs"),
     )
 
@@ -158,14 +158,14 @@ def test_redirect_is_not_followed(monkeypatch):
         calls.append(url)
         return (404, "text/plain", b"") if url.endswith("robots.txt") else (302, "", b"")
 
-    monkeypatch.setattr("vendor_intelligence.research_sources._request", request)
+    monkeypatch.setattr("vendor_intelligence.tools.fetch.request", request)
     with pytest.raises(ValueError, match="redirects"):
         fetch_page("https://example.com/docs", None)
     assert len(calls) == 2
 
 
 def test_product_names_resolve_to_the_vendor_without_matching_any_stray_word():
-    from vendor_intelligence.research_sources import names_vendor
+    from vendor_intelligence.tools.identity import names_vendor
 
     # "New Relic One" has no distinctive 4+ letter token; its brand is the first two words.
     assert names_vendor("New Relic One", "newrelic")
@@ -177,10 +177,10 @@ def test_product_names_resolve_to_the_vendor_without_matching_any_stray_word():
 
 
 def test_new_relic_is_verified_through_its_own_organization(monkeypatch):
-    from vendor_intelligence.research_sources import verify_official_domain
+    from vendor_intelligence.tools.identity import verify_official_domain
 
     monkeypatch.setattr(
-        "vendor_intelligence.research_sources.public_target", lambda url: ("h", "1", "/")
+        "vendor_intelligence.tools.fetch.public_target", lambda url: ("h", "1", "/")
     )
 
     def request(url, *args, **kwargs):
@@ -192,7 +192,7 @@ def test_new_relic_is_verified_through_its_own_organization(monkeypatch):
             return 200, "application/json", json.dumps({"blog": "https://newrelic.com"}).encode()
         return 200, "text/html", b"<html></html>"
 
-    monkeypatch.setattr("vendor_intelligence.research_sources._request", request)
+    monkeypatch.setattr("vendor_intelligence.tools.fetch.request", request)
     found = verify_official_domain("New Relic One", ["https://newrelic.com/pricing"])
     assert found == "newrelic.com"
 
@@ -200,7 +200,7 @@ def test_new_relic_is_verified_through_its_own_organization(monkeypatch):
 def test_gzip_pages_are_inflated_within_the_size_limit():
     import gzip
 
-    from vendor_intelligence.research_sources import inflate
+    from vendor_intelligence.tools.fetch import inflate
 
     assert inflate(gzip.compress(b"Documentation " * 10), 1000) == b"Documentation " * 10
     with pytest.raises(ValueError):
@@ -210,7 +210,7 @@ def test_gzip_pages_are_inflated_within_the_size_limit():
 
 
 def test_vendors_whose_domain_is_the_name_plus_tld_resolve():
-    from vendor_intelligence.research_sources import domain_names_vendor
+    from vendor_intelligence.tools.identity import domain_names_vendor
 
     assert domain_names_vendor("Fly.io", "fly.io")
     assert domain_names_vendor("Fly.io", "docs.fly.io")
@@ -222,10 +222,10 @@ def test_vendors_whose_domain_is_the_name_plus_tld_resolve():
 def test_an_organization_the_homepage_links_and_that_links_back_needs_no_matching_name(
     monkeypatch,
 ):
-    from vendor_intelligence.research_sources import verify_official_domain
+    from vendor_intelligence.tools.identity import verify_official_domain
 
     monkeypatch.setattr(
-        "vendor_intelligence.research_sources.public_target", lambda url: ("h", "1", "/")
+        "vendor_intelligence.tools.fetch.public_target", lambda url: ("h", "1", "/")
     )
 
     def request(url, *args, **kwargs):
@@ -237,11 +237,11 @@ def test_an_organization_the_homepage_links_and_that_links_back_needs_no_matchin
             return 200, "application/json", json.dumps({"blog": "https://fly.io"}).encode()
         return 200, "text/html", b'<a href="https://github.com/superfly">Source</a>'
 
-    monkeypatch.setattr("vendor_intelligence.research_sources._request", request)
+    monkeypatch.setattr("vendor_intelligence.tools.fetch.request", request)
     assert verify_official_domain("Fly.io", ["https://fly.io/docs/"]) == "fly.io"
     # A linked organization that points somewhere else still proves nothing.
     monkeypatch.setattr(
-        "vendor_intelligence.research_sources._request",
+        "vendor_intelligence.tools.fetch.request",
         lambda url, *a, **k: (
             (404, "text/plain", b"")
             if url.endswith("/robots.txt")
@@ -258,10 +258,10 @@ def test_an_organization_the_homepage_links_and_that_links_back_needs_no_matchin
 def test_a_searched_organization_with_a_different_name_verifies_through_its_link_back(
     monkeypatch,
 ):
-    from vendor_intelligence.research_sources import verify_official_domain
+    from vendor_intelligence.tools.identity import verify_official_domain
 
     monkeypatch.setattr(
-        "vendor_intelligence.research_sources.public_target", lambda url: ("h", "1", "/")
+        "vendor_intelligence.tools.fetch.public_target", lambda url: ("h", "1", "/")
     )
 
     def request(url, *args, **kwargs):
@@ -273,13 +273,13 @@ def test_a_searched_organization_with_a_different_name_verifies_through_its_link
             return 200, "application/json", json.dumps({"blog": "fly.io"}).encode()
         return 200, "text/html", b"<html>no links here</html>"
 
-    monkeypatch.setattr("vendor_intelligence.research_sources._request", request)
+    monkeypatch.setattr("vendor_intelligence.tools.fetch.request", request)
     assert verify_official_domain("Fly.io", ["https://docs.fly.io/pricing"]) == "fly.io"
 
 
 def _fake_site(monkeypatch, routes, calls=None):
     monkeypatch.setattr(
-        "vendor_intelligence.research_sources.public_target", lambda url, *a: ("h", "1", "/")
+        "vendor_intelligence.tools.fetch.public_target", lambda url, *a: ("h", "1", "/")
     )
 
     def request(url, *args, **kwargs):
@@ -287,11 +287,11 @@ def _fake_site(monkeypatch, routes, calls=None):
             calls.append(url)
         return routes[url] if url in routes else (404, "text/plain", b"")
 
-    monkeypatch.setattr("vendor_intelligence.research_sources._request", request)
+    monkeypatch.setattr("vendor_intelligence.tools.fetch.request", request)
 
 
 def test_a_redirect_inside_the_verified_domain_is_followed_and_reported(monkeypatch):
-    from vendor_intelligence.research_sources import fetch_page
+    from vendor_intelligence.tools.fetch import fetch_page
 
     calls = []
     _fake_site(
@@ -311,7 +311,7 @@ def test_a_redirect_inside_the_verified_domain_is_followed_and_reported(monkeypa
 
 
 def test_a_robots_file_may_redirect_within_the_verified_domain(monkeypatch):
-    from vendor_intelligence.research_sources import fetch_page
+    from vendor_intelligence.tools.fetch import fetch_page
 
     _fake_site(
         monkeypatch,
@@ -349,7 +349,7 @@ def test_a_robots_file_may_redirect_within_the_verified_domain(monkeypatch):
     ],
 )
 def test_a_redirect_that_leaves_the_verified_domain_or_the_rules_is_refused(monkeypatch, target):
-    from vendor_intelligence.research_sources import fetch_page
+    from vendor_intelligence.tools.fetch import fetch_page
 
     _fake_site(
         monkeypatch,
@@ -360,7 +360,7 @@ def test_a_redirect_that_leaves_the_verified_domain_or_the_rules_is_refused(monk
 
 
 def test_redirects_are_not_followed_without_a_verified_domain_and_loops_stop(monkeypatch):
-    from vendor_intelligence.research_sources import fetch_page
+    from vendor_intelligence.tools.fetch import fetch_page
 
     _fake_site(monkeypatch, {"https://example.com/a": (302, "https://example.com/b", b"")})
     with pytest.raises(ValueError, match="redirects"):
@@ -374,3 +374,30 @@ def test_redirects_are_not_followed_without_a_verified_domain_and_loops_stop(mon
     )
     with pytest.raises(ValueError, match="Too many redirects"):
         fetch_page("https://example.com/a", "example.com")
+
+
+def test_a_search_rate_limit_is_reported_as_such_even_inside_an_exception_group():
+    from vendor_intelligence.tools.search import SearchUnavailable, search_failure
+
+    class MCPError(Exception):
+        pass
+
+    limited = ExceptionGroup(
+        "unhandled errors in a TaskGroup",
+        [MCPError("You've hit Exa's free MCP rate limit. Create a free Exa account.")],
+    )
+    failure = search_failure(limited)
+    assert isinstance(failure, SearchUnavailable) and isinstance(failure, ValueError)
+    assert "rate limit" in str(failure) and "EXA_API_KEY" in str(failure)
+    assert "timed out" in str(search_failure(TimeoutError()))
+    assert "unavailable" in str(search_failure(RuntimeError("boom")))
+    assert "boom" not in str(search_failure(RuntimeError("boom")))  # no raw provider text
+
+
+def test_the_exa_key_comes_from_the_environment_and_goes_in_a_header(monkeypatch):
+    from vendor_intelligence.tools.search import exa_headers
+
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    assert exa_headers() == {}
+    monkeypatch.setenv("EXA_API_KEY", "  secret-key  ")
+    assert exa_headers() == {"Authorization": "Bearer secret-key"}

@@ -1,6 +1,18 @@
-import type { EvidenceReport } from "../lib/chat-stream";
+import type { EvidenceReport, ReportPoint } from "../lib/chat-stream";
+
+const refLabel = (report: EvidenceReport, ref: string) => {
+  const [vendor, requirement] = ref.split("/");
+  const name = report.candidates.find(item => item.id === vendor)?.name ?? vendor;
+  const need = report.requirements.find(item => item.id === requirement)?.text ?? requirement;
+  return `${name}: ${need}`;
+};
 
 export default function EvidenceComparison({ report, accepted }: { report: EvidenceReport; accepted: boolean }) {
+  const points = (title: string, items?: ReportPoint[]) => !!items?.length && <section>
+    <h4>{title}</h4>
+    <ul>{items.map((item, index) => <li key={index}>{item.text}
+      <span className="help"> (based on {item.finding_refs.map(ref => refLabel(report, ref)).join("; ")})</span></li>)}</ul>
+  </section>;
   const preferred = report.candidates.find(item => item.id === report.recommendation.preferred_vendor_id);
   return <section className="evidence-report" aria-labelledby="report-title">
     <h2 id="report-title">Evidence comparison</h2>
@@ -9,8 +21,16 @@ export default function EvidenceComparison({ report, accepted }: { report: Evide
     </p>}
     <p className="release-note">{accepted ? "Accepted by you." : "Draft for your review. No recommendation has been accepted."}
       {" "}Documentation findings are not production test results.</p>
-    <h3>{preferred ? `Provisional choice: ${preferred.name}` : "No supported choice yet"}</h3>
+    <h3>{!preferred ? "No supported choice yet" : report.decision === "conditional"
+      ? `Conditional choice: ${preferred.name}` : `Provisional choice: ${preferred.name}`}</h3>
     <p>{report.recommendation.rationale}</p>
+    {!!report.conditions?.length && <section aria-labelledby="conditions-title">
+      <h4 id="conditions-title">This choice holds only if</h4>
+      <ul>{report.conditions.map((item, index) => <li key={index}>{item}</li>)}</ul>
+    </section>}
+    {points("Tradeoffs", report.recommendation.tradeoffs)}
+    {points("Risks", report.recommendation.risks)}
+    {points("What would change this decision", report.recommendation.would_change)}
     {!!report.context?.length && <details open><summary>Your situation, used as background (not researched as requirements)</summary>
       <ul>{report.context.map((item, index) => <li key={index}>{item}</li>)}</ul>
     </details>}
@@ -65,6 +85,15 @@ export default function EvidenceComparison({ report, accepted }: { report: Evide
         </table>
       </div>
     </section>}
+    {!!report.unknowns?.length && <details><summary>Unknown or conflicting ({report.unknowns.length})</summary>
+      <ul>{report.unknowns.map((item, index) => <li key={index}>
+        {refLabel(report, `${item.vendor_id}/${item.requirement_id}`)} ({item.verdict}): {item.reason}</li>)}</ul>
+    </details>}
+    {!!report.sources?.length && <details><summary>Sources ({report.sources.length})</summary>
+      <ul>{report.sources.map((item, index) => <li key={index}>
+        {report.candidates.find(c => c.id === item.vendor_id)?.name ?? item.vendor_id}: <a href={item.url} rel="noreferrer noopener" target="_blank">{item.url}</a>
+        {" "}({item.source_type.replace("_", " ")}, read {new Date(item.retrieved_at).toLocaleDateString()})</li>)}</ul>
+    </details>}
     <details open={report.research_status === "incomplete"}><summary>Run issues, research limits and unresolved scope</summary>
       <ul>{report.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
     </details>
