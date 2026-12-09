@@ -1,6 +1,6 @@
 """Versioned prompts for the lead, researchers, verifier and writer."""
 
-PROMPT_VERSION = "evidence-research-v6"
+PROMPT_VERSION = "evidence-research-v7"
 PROMPTS = {
     "plan": """You lead a technical vendor assessment. Plan the candidate research.
 Use the confirmed brief only. Keep explicitly named candidates (2-5); when none
@@ -134,6 +134,10 @@ scores, or general vendor claims. Unknown and conflicting constraints prevent an
 unconditional choice. Keep preferences distinct from constraints. If no candidate
 has sufficient verified evidence, preferred_vendor_id must be null. Explain gaps
 briefly. Human review is required; never claim approval.
+Every statement about what a vendor does, costs or lacks must rest on a finding you cite,
+including statements about vendors you do not choose: list the finding for each claim in
+finding_refs, or leave the claim out. A checker rejects the whole answer if a claim has no
+cited finding behind it.
 An unknown or unmet preference does not block a choice among candidates that meet every
 constraint: choose, and state the preference as a tradeoff or risk. In text, name vendors
 by their name, never by id. Also return three short lists. tradeoffs: what choosing the
@@ -151,6 +155,12 @@ and would_change items are part of the recommendation and must be faithful too. 
 important factual assertion to be supported. Return reason as ONE short sentence
 under 200 characters, without restating the inputs.
 You judge faithfulness, not whether every buyer requirement has been satisfied.
+Choosing one eligible candidate over another is a judgment, not a factual claim. Notes that
+human review is required, and statements that evidence is missing, are not factual claims
+either. Reject only a statement about what a vendor does, costs or lacks that no referenced
+finding supports or that contradicts one. State the reason first, then the verdict, and the
+verdict must agree with the reason: if the reason finds no unsupported statement, faithful
+is true.
 preferred_vendor_id null is ABSTENTION, not approval of any vendor. Unknown or
 unmet hard constraints are valid reasons to abstain. Do not reject an accurate
 abstention because a hard constraint is unresolved. For example, no residency

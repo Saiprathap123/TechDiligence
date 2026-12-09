@@ -146,8 +146,9 @@ class SourceRef(StrictModel):
 
 
 class SynthesisCheck(StrictModel):
-    faithful: bool
+    # The reason comes first so the model works it out before it commits to the verdict.
     reason: str = Field(min_length=1, max_length=350)
+    faithful: bool
 
 
 class FollowUp(StrictModel):

@@ -99,13 +99,13 @@ async def synthesize(state: ResearchState, runtime: Runtime[ResearchContext]) ->
                 SynthesisCheck,
             )
             if not checked.faithful:
-                raise ValueError("Recommendation adds unsupported assertions")
+                raise ValueError(f"Recommendation adds unsupported assertions: {checked.reason}")
             recommendation = proposal
             recommendation.would_change.extend(
                 blocking_gaps(state["plan"].candidates, state["requirements"], state["findings"])
             )
         except Exception as error:
-            detail = str(error)[:120] if type(error) is ValueError else failure_reason(error)
+            detail = str(error)[:300] if type(error) is ValueError else failure_reason(error)
             limitations.append(
                 f"No supported synthesis was obtained ({detail}); inspect the comparison directly."
             )
