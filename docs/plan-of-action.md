@@ -51,6 +51,45 @@ plain code, because the project rules keep arithmetic and derivations out of the
   still passes. A full run through the app with real search is not done yet.
 - Not done yet: an eval that compares report quality across prompt versions (plan step 6).
 
+### Eval harness and retry loop (2026-12-09)
+
+Built: `evaluation/scoring.py` (plain code, unit-tested) and `backend/evals/run_eval.py --live
+--runs N [--case id]` over four hand-labelled, self-authored corpora in `backend/evals/corpus/`
+(CC0, fictional vendors: conflicting sources plus an injection attempt, a clear winner, a vendor
+with no documents, casually phrased requirements). Per run it scores verdict accuracy, unsafe
+false-`met` verdicts, whether every excerpt exists in the page that was served, uncited
+verdicts, unresolved references, whether the decision is one the case allows, accuracy per
+confidence level, cost and time; across runs, verdict consistency. Results are written to
+`backend/evals/results/` (ignored by git).
+
+Check before build: Langfuse `run_experiment` could host the datasets and scores, but the core
+checks must run offline and deterministically, so the scoring is plain code. Uploading results
+to Langfuse as experiment scores can come later.
+
+Baseline (Bedrock, Claude Sonnet 5.5, prompt v7, 2 runs per case): excerpt validity 1.00, no
+uncited verdicts, every decision allowed. Two cases scored 0.92 and 0.75. The 0.75 was a loose
+label (the page said an EU region exists, the requirement said data must stay in the EU), and
+the cedar case had a page that only addressed the Starter edition for a whole-vendor
+requirement. The model's `unknown` was defensible both times, so the two fixture pages were
+made explicit; the model was not changed. One run in seven also returned a false `met` on the
+unpriced budget row; it did not recur in five more runs, so it is watched, not fixed.
+
+After (prompt v8, retry loop, derived confidence): accuracy 1.00 on all four cases, no false
+`met`, consistency 1.00, excerpt validity 1.00. Read this carefully: most of the move from
+baseline is the fixture fixes, not model behaviour, and these small cases never made the
+checker reject a draft (corrected 0, failed 0), so the retry loop was not exercised live. It is
+covered by unit tests (reject then accept with the reason fed back; stop at the attempt limit;
+no retry on provider failure). The earlier live rejections came from the larger vector case,
+which is not in the corpus yet. Accuracy by confidence: moderate 28/28, limited 10/10, high
+2/2 (only one case has two official pages), so calibration is not yet informative.
+
+Retry loops now in the system: evidence gaps (verifier to lead, up to 2 rounds, unproven
+benefit) and recommendation redraft (one retry with the checker's reason, bounded by
+`max_synthesis_attempts`). Confidence is derived: high needs two distinct official pages.
+Not built: re-dispatching a crashed researcher (its unresolved cells already reach the gap
+loop), and confidence-triggered retries (no decisive verdict is `limited` today, so there is
+nothing to trigger on).
+
 ### Gap loop A/B and writer rejections (2026-12-09)
 
 Harness: `backend/evals/run_gap_loop_ab.py --live --case vector --rounds N` (real search, Bedrock,
