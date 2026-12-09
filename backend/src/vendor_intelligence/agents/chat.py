@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
@@ -265,12 +265,18 @@ def after_interpret(state: ChatState) -> str:
     return "research" if state["intake"] and state["intake"].phase == "research_ready" else END
 
 
-builder = StateGraph(ChatState, context_schema=ChatContext)
-builder.add_node("interpret", interpret)
-builder.add_node("research", execute_research)
-builder.add_node("answer", answer)
-builder.add_edge(START, "interpret")
-builder.add_conditional_edges("interpret", after_interpret, ["research", "answer", END])
-builder.add_edge("research", END)
-builder.add_edge("answer", END)
-chat_graph = builder.compile()
+def build_chat_graph(checkpointer: Any = None) -> Any:
+    """The chat graph. With a checkpointer (signed-in chats) its state is saved at every step
+    under the conversation's thread; without one (guests) it keeps nothing."""
+    builder = StateGraph(ChatState, context_schema=ChatContext)
+    builder.add_node("interpret", interpret)
+    builder.add_node("research", execute_research)
+    builder.add_node("answer", answer)
+    builder.add_edge(START, "interpret")
+    builder.add_conditional_edges("interpret", after_interpret, ["research", "answer", END])
+    builder.add_edge("research", END)
+    builder.add_edge("answer", END)
+    return builder.compile(checkpointer=checkpointer)
+
+
+chat_graph = build_chat_graph()

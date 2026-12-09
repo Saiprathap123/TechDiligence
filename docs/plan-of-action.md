@@ -51,6 +51,43 @@ plain code, because the project rules keep arithmetic and derivations out of the
   still passes. A full run through the app with real search is not done yet.
 - Not done yet: an eval that compares report quality across prompt versions (plan step 6).
 
+### LangGraph checkpointer, threads and thread ids (2026-12-09)
+
+Foundation for interrupts, time travel, resume and the store: every signed-in chat turn now runs
+under a Postgres checkpointer with `thread_id` = the conversation id.
+- Chat graph: `build_chat_graph(checkpointer)`; guests use the same graph with no checkpointer (they
+  are deliberately not stored). Signed-in turns run with `durability="sync"`, so each step is on
+  disk before the next starts. The research graph runs inside the chat graph's `research` node and
+  inherits the checkpointer, so a run killed in the writer resumes there: the spike and the offline
+  tests show only the writer and its check run again (the plan, 10 researcher steps, 2
+  verifications and the review do not).
+- Source of truth: unchanged. The conversation tables hold what the user sees (messages, brief,
+  report) and ownership, request ids and the audit trail, and are passed in every turn; the
+  checkpointer holds execution state (in-flight research, pending tasks, step history). The thread
+  id is only used after `ChatStore.prepare` has shown the caller owns the conversation.
+- Lean state: `Bundle` no longer holds fetched pages. It keeps the 600 characters around each
+  excerpt (`contexts`) and the page urls. The researcher's own tool loop is compiled stateless
+  (`checkpointer=False`): it can run 80 steps with a workspace that grows each step, so a crashed
+  candidate restarts instead of persisting every step and the page text it read. A test confirms a
+  40-paragraph page leaves only the excerpt and its window in saved state.
+- Serializer: an explicit allowlist of our own state classes (`storage/checkpoints.py`), because a
+  checkpoint is read back from the database. The library otherwise warns that unregistered types
+  will be blocked in a future version.
+- Tables: migration 0005 runs the library's own `setup()` and applies the same row-level security
+  and revokes as the chat tables; a CI test checks every `checkpoint*` table, so a table a later
+  library version adds cannot slip through. A new migration is needed if one does appear.
+- Per-turn reset: saved state survives turns, so the API sends `followup: False` every turn
+  (otherwise a follow-up would route the next turn to the answer step).
+- Windows: psycopg async cannot use the default Proactor loop. Start the API with
+  `--loop vendor_intelligence.api.loop:new_loop` (README updated); tests set the selector policy.
+
+Not done yet, in order: a resume path (an endpoint or button that continues an interrupted thread:
+the thread is resumable, nothing triggers it); pruning old checkpoints (they grow per turn; the
+docs suggest a cron job); time travel as a dev tool; `interrupt()` before research; moving the
+transcript and brief onto the thread instead of the tables. Not tested here: the Postgres tests
+(the new ones included) run only in CI, because this machine has no local database; the
+checkpointer connection path with the real production options (`statement_timeout`) is untested.
+
 ### Follow-up conversation and session state (2026-12-09)
 
 Problem found: once a report existed, every message went through the requirements-understanding

@@ -19,7 +19,13 @@ from vendor_intelligence.domain.contracts import (
 from vendor_intelligence.domain.pricing import (
     monthly_quantities,
 )
-from vendor_intelligence.graph.state import Bundle, ResearchContext, ResearchState, stage
+from vendor_intelligence.graph.state import (
+    Bundle,
+    ResearchContext,
+    ResearchState,
+    excerpt_context,
+    stage,
+)
 
 researcher_graph = build_researcher_graph(ResearchContext)
 
@@ -131,9 +137,16 @@ def assemble_bundle(candidate: Candidate, workspace: Workspace) -> Bundle:
         for requirement_id, record in workspace.ledger.items()
     ]
     plans = [(plan, cite(plan.passage_ids)) for plan in workspace.plans.values()]
+    pages = {page.url: page for page in store.pages.values()}
+    contexts = {
+        item.id: excerpt_context(pages[item.source_url], item)
+        for item in evidence
+        if item.source_url in pages
+    }
     return Bundle(
         candidate,
-        store.pages,
+        list(pages),
+        contexts,
         evidence,
         findings,
         workspace.limitations,

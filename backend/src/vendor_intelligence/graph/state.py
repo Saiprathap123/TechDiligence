@@ -194,8 +194,12 @@ class ResearchContext:
 
 @dataclass
 class Bundle:
+    """One candidate's research result. It is saved in checkpoints, so it carries no page text:
+    `contexts` holds the few hundred characters around each excerpt that verification needs."""
+
     candidate: Candidate
-    pages: dict[str, Page]
+    page_urls: list[str]
+    contexts: dict[str, str]
     evidence: list[Evidence]
     findings: list[Finding]
     limitations: list[str]
@@ -236,13 +240,19 @@ def stage(message: str) -> None:
     get_stream_writer()({"type": "stage", "message": message})
 
 
-def surrounding_text(bundle: Bundle, item: Evidence) -> str:
+CONTEXT_WINDOW = 600  # characters either side of an excerpt that the verifier is shown
+
+
+def excerpt_context(page: Page, item: Evidence) -> str:
     """Neighbouring source text for one excerpt, so the verifier sees its context cheaply."""
-    page = next((p for p in bundle.pages.values() if p.url == item.source_url), None)
-    if page is None or item.excerpt_start is None:
+    if item.excerpt_start is None:
         return item.supporting_excerpt
-    start = max(0, item.excerpt_start - 600)
-    return page.text[start : item.excerpt_start + len(item.supporting_excerpt) + 600]
+    start = max(0, item.excerpt_start - CONTEXT_WINDOW)
+    return page.text[start : item.excerpt_start + len(item.supporting_excerpt) + CONTEXT_WINDOW]
+
+
+def surrounding_text(bundle: Bundle, item: Evidence) -> str:
+    return bundle.contexts.get(item.id, item.supporting_excerpt)
 
 
 def finding_signature(bundle: Bundle, finding: Finding) -> tuple[Any, ...]:

@@ -8,6 +8,7 @@ import base64
 import hashlib
 import os
 import secrets
+import sys
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -233,4 +234,5 @@ def logout(request: Request):
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="127.0.0.1", port=8001, access_log=False)
+    loop = "vendor_intelligence.api.loop:new_loop" if sys.platform == "win32" else "auto"
+    uvicorn.run(app, host="127.0.0.1", port=8001, access_log=False, loop=loop)

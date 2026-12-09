@@ -30,7 +30,7 @@ def find_gaps(
     The spending requirement is excluded: the application computes it from prices."""
     computed = scenario.budget_requirement_id if scenario else None
     known = {item.id for item in requirements}
-    searchable = {item.candidate.id for item in bundles if item.pages}
+    searchable = {item.candidate.id for item in bundles if item.page_urls}
     return [
         Gap(item.vendor_id, item.requirement_id, item.claim, item.verifier_reason)
         for item in findings

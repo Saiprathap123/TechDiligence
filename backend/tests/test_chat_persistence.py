@@ -349,8 +349,39 @@ def test_chat_tables_have_no_browser_grants_and_migration_is_additive(database):
             ).scalar()
             == 0
         )
+    saved = {name for name in inspect(database).get_table_names() if name.startswith("checkpoint")}
+    assert saved >= {
+        "checkpoints",
+        "checkpoint_blobs",
+        "checkpoint_writes",
+        "checkpoint_migrations",
+    }
+    with database.connect() as connection:
+        # Every graph checkpoint table, including any a later library version adds, is closed
+        # to browser roles exactly like the chat tables.
+        for table in saved:
+            assert connection.execute(
+                text(
+                    "SELECT c.relrowsecurity FROM pg_class c JOIN pg_namespace n "
+                    "ON n.oid = c.relnamespace WHERE n.nspname = current_schema() "
+                    "AND c.relname = :name"
+                ),
+                {"name": table},
+            ).scalar(), table
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT count(*) FROM information_schema.table_privileges "
+                        "WHERE table_schema = current_schema() AND table_name = :name "
+                        "AND grantee IN ('PUBLIC','anon','authenticated')"
+                    ),
+                    {"name": table},
+                ).scalar()
+                == 0
+            ), table
     migrate(database, "0001", downgrade=True)
     assert not tables & set(inspect(database).get_table_names())
+    assert not {n for n in inspect(database).get_table_names() if n.startswith("checkpoint")}
     assert "projects" in inspect(database).get_table_names()
     migrate(database)
     assert tables <= set(inspect(database).get_table_names())
@@ -490,3 +521,69 @@ def test_a_signed_in_followup_is_answered_from_the_report_stored_with_the_conver
     assert asked[-1]["intake"]["phase"] == "report_review"
     assert asked[-1]["report"] is None  # an answer is not a new report
     assert len(asked[-1]["intake"]["runs"]) == 1
+
+
+def test_signed_in_steps_are_saved_under_the_conversation_thread_and_read_back(clients, database):
+    import asyncio
+
+    from vendor_intelligence.agents.chat import build_chat_graph
+    from vendor_intelligence.storage.checkpoints import open_checkpointer, thread_config
+
+    class Provider(SyntheticResearchModel):
+        model = "synthetic-model"
+
+        async def understand(self, messages, state):
+            if state is None:
+                return summary(messages), {}
+            return UnderstandingDecision(intent="confirm", brief=None, reply=""), {}
+
+    app.dependency_overrides[get_provider] = lambda: Provider()
+    client, other = clients
+    first = events(
+        client.post(
+            "/api/v1/chat/stream",
+            json={"request_id": str(uuid4()), "message": "Observability with a $200 budget"},
+        )
+    )
+    conversation = first[0]["conversation_id"]
+    events(
+        client.post(
+            "/api/v1/chat/stream",
+            json={
+                "request_id": str(uuid4()),
+                "conversation_id": conversation,
+                "message": "That captures my needs; take the next step",
+            },
+        )
+    )
+    with database.connect() as connection:
+        threads = {
+            row[0] for row in connection.execute(text("SELECT DISTINCT thread_id FROM checkpoints"))
+        }
+        namespaces = {
+            row[0]
+            for row in connection.execute(text("SELECT DISTINCT checkpoint_ns FROM checkpoints"))
+        }
+    assert threads == {conversation}  # one thread per conversation, nothing else
+    assert any(ns.startswith("research:") for ns in namespaces)  # the research run is inside it
+
+    async def read_back():
+        async with open_checkpointer(database) as saver:
+            graph = build_chat_graph(saver)
+            return await graph.aget_state(thread_config(conversation))
+
+    snapshot = asyncio.run(read_back())
+    assert snapshot.next == () and snapshot.values["intake"].phase == "report_review"
+    assert snapshot.values["report"].id == snapshot.values["intake"].report_id
+    # Someone else's conversation id never reaches the checkpointer: it is refused first.
+    refused = other and client.post(
+        "/api/v1/chat/stream",
+        headers=other,
+        json={"request_id": str(uuid4()), "conversation_id": conversation, "message": "hi"},
+    )
+    assert refused.status_code == 404
+    with database.connect() as connection:
+        assert (
+            connection.execute(text("SELECT count(DISTINCT thread_id) FROM checkpoints")).scalar()
+            == 1
+        )
