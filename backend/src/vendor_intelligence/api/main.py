@@ -3,6 +3,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from vendor_intelligence.api.chat import router as chat_router
+from vendor_intelligence.api.export import router as export_router
 from vendor_intelligence.storage.chat_store import ConversationNotFound
 from vendor_intelligence.storage.database import PersistenceUnavailable
 
@@ -16,6 +17,7 @@ app = FastAPI(
     ),
 )
 app.include_router(chat_router)
+app.include_router(export_router)
 
 
 async def persistence_error(request: Request, error: Exception) -> JSONResponse:

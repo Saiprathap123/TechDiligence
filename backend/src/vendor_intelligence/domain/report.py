@@ -5,9 +5,11 @@ from the verified findings is derived here, so it never depends on model wording
 """
 
 from typing import Literal
+from urllib.parse import quote
 
 from vendor_intelligence.domain.contracts import (
     Candidate,
+    Citation,
     Evidence,
     Finding,
     ReportPoint,
@@ -139,3 +141,39 @@ def decision_for(
     if preferred_vendor_id is None:
         return "abstain"
     return "conditional" if conditions else "recommend"
+
+
+def _fragment_text(text: str) -> str:
+    """Percent-encode for a text directive, where `-`, `,` and `&` carry meaning."""
+    return quote(text, safe="").replace("-", "%2D")
+
+
+def fragment_link(url: str, excerpt: str) -> str:
+    """A link that opens the page and highlights the excerpt (a browser text fragment).
+
+    Browsers without support open the page as normal. Long excerpts use their first and last
+    few words, which is how the format spans text. Only https pages get a fragment."""
+    words = excerpt.split()
+    if not url.startswith("https://") or not words or "#" in url:
+        return url
+    if len(words) <= 12:
+        target = _fragment_text(" ".join(words))
+    else:
+        target = f"{_fragment_text(' '.join(words[:5]))},{_fragment_text(' '.join(words[-5:]))}"
+    return f"{url}#:~:text={target}"
+
+
+def derive_citations(evidence: list[Evidence]) -> list[Citation]:
+    """Every evidence record as a citation, in order; the report refers to them by position."""
+    return [
+        Citation(
+            evidence_id=item.id,
+            vendor_id=item.vendor_id,
+            url=item.source_url,
+            link=fragment_link(item.source_url, item.supporting_excerpt),
+            excerpt=item.supporting_excerpt,
+            source_type=item.source_type,
+            retrieved_at=item.retrieved_at,
+        )
+        for item in evidence
+    ]

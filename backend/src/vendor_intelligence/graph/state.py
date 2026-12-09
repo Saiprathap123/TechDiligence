@@ -164,6 +164,23 @@ class ResearchContext:
             result: T = await self._routed(task, lambda: self.model.generate(task, data, schema))
             return result
 
+    @property
+    def can_cite(self) -> bool:
+        """Whether the configured model can write prose with native citations."""
+        return callable(getattr(self.model, "narrate", None))
+
+    async def narrate(
+        self, documents: list[dict[str, Any]], instruction: str
+    ) -> list[dict[str, Any]]:
+        async with self.semaphore:
+            blocks: list[dict[str, Any]] = await self._routed(
+                "narrate",
+                lambda: self.model.narrate(  # type: ignore[attr-defined]
+                    PROMPTS["narrate"], documents, instruction
+                ),
+            )
+            return blocks
+
     async def agent_call(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
     ) -> dict[str, Any]:

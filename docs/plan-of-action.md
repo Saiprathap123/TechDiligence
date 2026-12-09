@@ -51,6 +51,49 @@ plain code, because the project rules keep arithmetic and derivations out of the
   still passes. A full run through the app with real search is not done yet.
 - Not done yet: an eval that compares report quality across prompt versions (plan step 6).
 
+### Citations and downloads (2026-12-09)
+
+Check before build (Claude docs, read 2026-12-09):
+- Native citations: supported on Amazon Bedrock, both endpoints (the citations page lists
+  Bedrock and `bedrock-runtime` as stable). The API parses them, so each is a valid pointer into
+  the supplied documents, and `cited_text` is not billed as output. One catch from the same page:
+  enabling citations on any document together with `output_config.format` returns a 400, and our
+  writer is a structured-output call. Adopted for the explanation only, as a separate plain-text
+  call; the structured recommendation, its checks and the eval-scored fields are unchanged.
+- File creation: the Bedrock page lists Files API, code execution and Agent Skills as not
+  supported there. They exist on the first-party API, Claude Platform on AWS and Foundry. Claude
+  Platform on AWS bills through AWS and needs a workspace id (`ANTHROPIC_AWS_WORKSPACE_ID`),
+  which `.env` does not have. Decision: build the downloads as plain code from the structured
+  report instead. They work the same on Groq and Bedrock, cost nothing per file, and are
+  reproducible. Revisit Claude Platform on AWS if we want model-written documents.
+
+Built:
+- Every evidence record is a numbered citation (`report.citations`) with a link that opens the
+  source page and highlights the exact excerpt (a browser text fragment; browsers that lack it
+  open the page). Findings, tradeoffs, risks and conditions show [n] markers.
+- Explanation with native citations (`domain/narrative.py`, `BedrockProvider.narrate`): each cited
+  finding is supplied as one document, claim first and excerpts after, so a citation names an
+  exact block. A citation survives only if its document exists and its text is exactly a block we
+  supplied. The prose then goes through the same independent check; if there is no valid
+  citation or the check rejects it, the standard rationale is shown and the report says why.
+  Bedrock only for now; other providers keep the standard rationale.
+- Downloads (`exports/`): one neutral document built from the report, drawn as Word, Excel or
+  PDF. Stateless endpoint `POST /api/v1/reports/export/{pdf|docx|xlsx}`, proxied by a Next route
+  with the same origin, size and JSON checks as chat. Text from pages and models is data:
+  Excel cells are forced to text (no formulas), PDF markup is escaped, only https links are
+  clickable, and the file name is fixed. The PDF uses built-in fonts, so non-Western characters
+  print as `?` there; Word and Excel keep full Unicode.
+
+Live check (Bedrock, Claude Sonnet 5.5, prompt v9, two frozen cases): both explanations came back
+sentence by sentence, every factual sentence cited to a finding or excerpt, all citations valid,
+the check accepted both, accuracy unchanged at 1.00. Not yet measured: how often the check
+rejects a cited explanation, and the extra cost (one more call plus one check per run).
+Not tested: the browser download (the Playwright test needs the CI database), and a real run
+through the web app.
+
+Employer note: folders named `neurasix-agno*` exist on this machine. They were not opened or
+used; the public repo takes no employer code or documents.
+
 ### Eval harness and retry loop (2026-12-09)
 
 Built: `evaluation/scoring.py` (plain code, unit-tested) and `backend/evals/run_eval.py --live

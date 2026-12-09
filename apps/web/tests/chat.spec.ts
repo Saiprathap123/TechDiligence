@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
 async function signIn(page: Page, account = "Demo owner") {
@@ -96,6 +97,13 @@ test("model-generated understanding is confirmed without appending approval as a
   await expect(page.getByRole("region", { name: "Requirement comparison" })).toContainText("unknown");
   await page.getByText("Verification and evidence", { exact: true }).first().click();
   await expect(page.getByRole("blockquote").first()).toContainText("Self-hosting is supported.");
+  await expect(page.locator("a.cite").first()).toBeVisible();
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("group", { name: "Download this report" }).getByRole("button", { name: "PDF" }).click(),
+  ]);
+  expect(file.suggestedFilename()).toBe("technology-decision-report.pdf");
+  expect(readFileSync((await file.path())!).subarray(0, 4).toString()).toBe("%PDF");
   await page.getByText("Agent activity", { exact: false }).click();
   await expect(page.getByText("Lead agent: planning candidate research", { exact: true })).toBeVisible();
   const replies = page.locator("article.assistant");
