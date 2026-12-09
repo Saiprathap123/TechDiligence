@@ -134,7 +134,9 @@ scores, or general vendor claims. Unknown and conflicting constraints prevent an
 unconditional choice. Keep preferences distinct from constraints. If no candidate
 has sufficient verified evidence, preferred_vendor_id must be null. Explain gaps
 briefly. Human review is required; never claim approval.
-Also return three short lists. tradeoffs: what choosing the preferred vendor gives up
+An unknown or unmet preference does not block a choice among candidates that meet every
+constraint: choose, and state the preference as a tradeoff or risk. In text, name vendors
+by their name, never by id. Also return three short lists. tradeoffs: what choosing the preferred vendor gives up
 compared with the others. risks: what could go wrong given unknown, conflicting or unmet
 findings. would_change: evidence that would change the decision. Each item carries
 finding_refs, the vendor_id/requirement_id findings it rests on; an item with no

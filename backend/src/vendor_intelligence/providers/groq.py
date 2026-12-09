@@ -24,6 +24,19 @@ class IncompleteStructuredResponse(ValueError):
     pass
 
 
+def strict_schema(node: Any) -> Any:
+    """Groq's strict mode needs every property listed as required, defaults included.
+    Pydantic leaves fields with defaults out of `required`; the model still fills them in."""
+    if isinstance(node, dict):
+        fixed = {key: strict_schema(value) for key, value in node.items()}
+        if isinstance(fixed.get("properties"), dict):
+            fixed["required"] = list(fixed["properties"])
+        return fixed
+    if isinstance(node, list):
+        return [strict_schema(item) for item in node]
+    return node
+
+
 class GroqProvider:
     provider_name = "groq"
 
@@ -105,7 +118,7 @@ class GroqProvider:
                     "json_schema": {
                         "name": f"assessment_{task}",
                         "strict": True,
-                        "schema": schema.model_json_schema(),
+                        "schema": strict_schema(schema.model_json_schema()),
                     },
                 },
             )
@@ -157,7 +170,7 @@ class GroqProvider:
                     "json_schema": {
                         "name": "assessment_understanding",
                         "strict": True,
-                        "schema": DecisionEnvelope.model_json_schema(),
+                        "schema": strict_schema(DecisionEnvelope.model_json_schema()),
                     },
                 },
             )

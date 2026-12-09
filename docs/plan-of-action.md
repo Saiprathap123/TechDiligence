@@ -43,6 +43,12 @@ plain code, because the project rules keep arithmetic and derivations out of the
 - Contract: new fields on `Report` all default, so stored reports still load. Prompt version is
   evidence-research-v6. The report page shows the decision, conditions, the three lists,
   unknowns and sources.
+- Live check on Groq (synthetic findings, free tier): the first run failed because strict
+  schemas need every property in `required`; `strict_schema` in `providers/groq.py` fixes it.
+  The model then abstained over an unmet preference and wrote vendor ids in prose; the prompt
+  now treats a preference as a tradeoff and asks for names. After that the lists came back
+  cited (1 tradeoff, 2 risks, 2 changes, none dropped) and the opt-in recommendation eval
+  still passes. A full run through the app with real search is not done yet.
 - Not done yet: an eval that compares report quality across prompt versions (plan step 6).
 
 ### Verifier-to-lead gap loop (2026-12-08)

@@ -1242,3 +1242,13 @@ def test_an_abstention_lists_the_evidence_that_would_change_it():
         assert all(p.text.startswith("Verified evidence for") for p in points)
 
     asyncio.run(run())
+
+
+def test_groq_strict_schemas_list_every_property_as_required():
+    from vendor_intelligence.providers.groq import strict_schema
+
+    schema = strict_schema(Recommendation.model_json_schema())
+    assert set(schema["required"]) == set(schema["properties"])
+    assert {"tradeoffs", "risks", "would_change"} <= set(schema["required"])
+    point = schema["$defs"]["ReportPoint"]
+    assert set(point["required"]) == set(point["properties"])
