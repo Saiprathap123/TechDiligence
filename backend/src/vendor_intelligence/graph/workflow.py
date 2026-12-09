@@ -26,6 +26,7 @@ def node_labels(state: ResearchState) -> dict[str, str]:
 
 def build_research_graph(
     researcher_idle_timeout: float | None = LIMITS.researcher_idle_timeout_seconds,
+    checkpointer: Any = None,
 ) -> Any:
     """The assessment graph. A researcher that crashes or shows no activity for too long
     keeps its partial findings, and a failed cost step never costs the report."""
@@ -50,7 +51,7 @@ def build_research_graph(
     builder.add_conditional_edges("review", after_review, ["research", "price"])
     builder.add_edge("price", "synthesize")
     builder.add_edge("synthesize", END)
-    return builder.compile()
+    return builder.compile(checkpointer=checkpointer)
 
 
 research_graph = build_research_graph()
