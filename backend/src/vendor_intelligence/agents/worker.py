@@ -66,6 +66,10 @@ async def researcher(state: ResearchState, runtime: Runtime[ResearchContext]) ->
         agent_config(),
         context=runtime.context,
         stream_mode="custom",
+        # This graph is stateless. Inheriting the parent's "sync" durability makes LangGraph wait
+        # for a checkpoint write that a stateless graph never makes (1.2.25 raises an
+        # AttributeError), so say explicitly that nothing is saved here.
+        durability="async",
     ):
         writer(event)
     return {"bundles": [finish_bundle(candidate, workspace, runtime.context)]}

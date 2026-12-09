@@ -76,6 +76,14 @@ under a Postgres checkpointer with `thread_id` = the conversation id.
 - Tables: migration 0005 runs the library's own `setup()` and applies the same row-level security
   and revokes as the chat tables; a CI test checks every `checkpoint*` table, so a table a later
   library version adds cannot slip through. A new migration is needed if one does appear.
+- LangGraph 1.2.25 quirk (found by CI, not by the first offline tests, which did not use
+  `durability="sync"`): a graph compiled with `checkpointer=False` that runs inside a parent using
+  `durability="sync"` inherits "sync", waits for a checkpoint write it never makes, and raises
+  `AttributeError: ... '_put_checkpoint_fut'`. Our error handler turned that into "research
+  incomplete" for every candidate. The researcher loop now runs with `durability="async"` set
+  explicitly, and a test runs the whole chat graph with `durability="sync"` as the API does.
+- Alembic: the library's tables are excluded from schema comparison and autogenerate
+  (`library_table_filter`), since the library creates and versions them.
 - Per-turn reset: saved state survives turns, so the API sends `followup: False` every turn
   (otherwise a follow-up would route the next turn to the answer step).
 - Windows: psycopg async cannot use the default Proactor loop. Start the API with

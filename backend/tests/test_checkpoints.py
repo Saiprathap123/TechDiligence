@@ -73,7 +73,10 @@ def first_turn(state=None):
 
 async def run(graph, payload, config, ctx):
     events = []
-    async for event in graph.astream(payload, config, context=ctx, stream_mode="custom"):
+    # Synchronous durability, exactly as the API runs signed-in turns.
+    async for event in graph.astream(
+        payload, config, context=ctx, stream_mode="custom", durability="sync"
+    ):
         events.append(event)
     return events
 
@@ -221,3 +224,18 @@ def test_our_state_types_are_registered_so_the_serializer_reads_them_without_war
         snapshot = asyncio.run(scenario())
     assert snapshot.values["intake"].phase == "report_review"
     assert "unregistered" not in caplog.text.lower()
+
+
+def test_research_under_synchronous_durability_still_finds_and_verifies_evidence():
+    async def scenario():
+        graph = build_chat_graph(saver())
+        events = await run(graph, first_turn(), thread_config(uuid4()), context(Provider()))
+        return [e for e in events if e.get("type") == "report"][0]["report"], events
+
+    report, events = asyncio.run(scenario())
+    assert [(f["vendor_id"], f["verdict"]) for f in report["findings"]] == [
+        ("v1", "met"),
+        ("v2", "unknown"),
+    ]
+    assert sum(e.get("message", "").startswith("Verifier:") for e in events) == 2
+    assert not any("research incomplete" in item for item in report["limitations"])

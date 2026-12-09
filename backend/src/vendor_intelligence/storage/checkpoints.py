@@ -55,6 +55,12 @@ def checkpoint_serde() -> JsonPlusSerializer:
     return JsonPlusSerializer(allowed_msgpack_modules=allowed_state_types())
 
 
+def library_table_filter(object_: Any, name: str | None, type_: str, *args: Any) -> bool:
+    """For Alembic's `include_object`: the checkpointer's tables belong to the library, which
+    creates and versions them, so schema comparison and autogenerate must leave them alone."""
+    return not (type_ == "table" and (name or "").startswith("checkpoint"))
+
+
 def thread_config(conversation_id: Any) -> dict[str, Any]:
     """The config that selects a conversation's thread."""
     return {"configurable": {"thread_id": str(conversation_id)}}
