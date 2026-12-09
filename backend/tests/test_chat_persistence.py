@@ -349,6 +349,8 @@ def test_chat_tables_have_no_browser_grants_and_migration_is_additive(database):
             ).scalar()
             == 0
         )
+    from langgraph.checkpoint.postgres import PostgresSaver
+
     saved = {name for name in inspect(database).get_table_names() if name.startswith("checkpoint")}
     assert saved >= {
         "checkpoints",
@@ -379,6 +381,10 @@ def test_chat_tables_have_no_browser_grants_and_migration_is_additive(database):
                 ).scalar()
                 == 0
             ), table
+    with database.connect() as connection:
+        # A library upgrade that adds a migration must be applied by a new Alembic migration.
+        applied = connection.execute(text("SELECT max(v) FROM checkpoint_migrations")).scalar()
+        assert applied == len(PostgresSaver.MIGRATIONS) - 1
     migrate(database, "0001", downgrade=True)
     assert not tables & set(inspect(database).get_table_names())
     assert not {n for n in inspect(database).get_table_names() if n.startswith("checkpoint")}
@@ -574,9 +580,9 @@ def test_signed_in_steps_are_saved_under_the_conversation_thread_and_read_back(c
 
     snapshot = asyncio.run(read_back())
     assert snapshot.next == () and snapshot.values["intake"].phase == "report_review"
-    assert snapshot.values["report"].id == snapshot.values["intake"].report_id
+    assert str(snapshot.values["report"].id) == str(snapshot.values["intake"].report_id)
     # Someone else's conversation id never reaches the checkpointer: it is refused first.
-    refused = other and client.post(
+    refused = client.post(
         "/api/v1/chat/stream",
         headers=other,
         json={"request_id": str(uuid4()), "conversation_id": conversation, "message": "hi"},

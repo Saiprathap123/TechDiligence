@@ -154,7 +154,8 @@ async def execute_research(
             ),
         }
     )
-    return {"intake": outcome}
+    # The finished report joins the thread's state, so a thread is complete without the tables.
+    return {"intake": outcome, "report": report}
 
 
 @dataclass
