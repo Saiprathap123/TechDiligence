@@ -97,6 +97,8 @@ async def run_once(case: dict[str, Any]) -> dict[str, Any]:
                 for item in report.findings
             ],
             "cost_estimates": [item.model_dump() for item in report.cost_estimates],
+            "rationale_segments": [item.model_dump() for item in report.rationale_segments],
+            "rationale": report.recommendation.rationale,
         },
         "limitations": [
             item for item in report.limitations if "Documentation research" not in item

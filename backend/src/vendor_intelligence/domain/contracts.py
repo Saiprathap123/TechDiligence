@@ -149,6 +149,14 @@ class Citation(StrictModel):
     retrieved_at: datetime
 
 
+class CitedSegment(StrictModel):
+    """A stretch of the explanation and the findings the API cited for it, if any."""
+
+    text: str
+    finding_refs: list[str] = Field(default_factory=list)
+    quotes: list[str] = Field(default_factory=list)
+
+
 class SourceRef(StrictModel):
     url: str = Field(max_length=2048)
     vendor_id: str
@@ -214,6 +222,7 @@ class Report(StrictModel):
     unknowns: list[UnknownItem] = Field(default_factory=list)
     sources: list[SourceRef] = Field(default_factory=list)
     citations: list[Citation] = Field(default_factory=list)
+    rationale_segments: list[CitedSegment] = Field(default_factory=list)
 
 
 def derived_confidence(

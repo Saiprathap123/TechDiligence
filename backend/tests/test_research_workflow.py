@@ -1409,3 +1409,96 @@ def test_a_guest_run_exports_no_spans(monkeypatch):
         )
 
     asyncio.run(run())
+
+
+class Narrator(Model):
+    """A model that can write with native citations; what it returns is up to the test."""
+
+    def __init__(self, blocks):
+        self.blocks = blocks
+        self.narrated = 0
+        self.checked = []
+
+    async def narrate(self, system, documents, instruction):
+        self.narrated += 1
+        self.documents = documents
+        return self.blocks, {"input_tokens": 10, "output_tokens": 10}
+
+    async def generate(self, task, data, schema):
+        if task == "verify_recommendation":
+            self.checked.append(data["recommendation"]["rationale"])
+        return await super().generate(task, data, schema)
+
+
+def run_with(model):
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": intake(), "bundles": []}, context=ResearchContext(model, Sources())
+        )
+        return result["report"]
+
+    return asyncio.run(run())
+
+
+def test_a_model_that_can_cite_adds_a_checked_explanation_with_native_citations():
+    model = Narrator(
+        [
+            {
+                "text": "Self-hosting is supported.",
+                "citations": [{"document_index": 0, "cited_text": "Self-hosting is supported."}],
+            }
+        ]
+    )
+    report = run_with(model)
+    assert model.narrated == 1
+    assert report.rationale_segments[0].finding_refs == ["v1/r1"]
+    assert report.rationale_segments[0].quotes == ["Self-hosting is supported."]
+    assert model.checked[-1] == "Self-hosting is supported."  # the check read the cited prose
+    assert report.recommendation.rationale == "Supported fit."  # the standard text is kept
+
+
+def test_a_cited_explanation_with_no_valid_citation_is_dropped_with_a_reason():
+    report = run_with(
+        Narrator(
+            [
+                {
+                    "text": "Made up.",
+                    "citations": [{"document_index": 0, "cited_text": "Not in the documents."}],
+                }
+            ]
+        )
+    )
+    assert report.rationale_segments == []
+    assert any("no valid citation" in item for item in report.limitations)
+
+
+def test_a_cited_explanation_the_check_rejects_is_left_out():
+    class Rejects(Narrator):
+        async def generate(self, task, data, schema):
+            if (
+                task == "verify_recommendation"
+                and data["recommendation"]["rationale"] != "Supported fit."
+            ):
+                return SynthesisCheck(faithful=False, reason="Adds a price."), {}
+            return await super().generate(task, data, schema)
+
+    report = run_with(
+        Rejects(
+            [
+                {
+                    "text": "Cheap.",
+                    "citations": [
+                        {"document_index": 0, "cited_text": "Self-hosting is supported."}
+                    ],
+                }
+            ]
+        )
+    )
+    assert report.rationale_segments == []
+    assert any("left out" in item and "Adds a price" in item for item in report.limitations)
+
+
+def test_a_model_without_native_citations_keeps_the_standard_rationale():
+    report = run_with(Model())
+    assert report.rationale_segments == []
+    assert not any("cited explanation" in item for item in report.limitations)

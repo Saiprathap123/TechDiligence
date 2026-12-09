@@ -20,6 +20,7 @@ export type EvidenceReport = {
   conditions?: string[];
   unknowns?: { vendor_id: string; requirement_id: string; verdict: "unknown" | "conflicting"; reason: string }[];
   citations?: Citation[];
+  rationale_segments?: { text: string; finding_refs: string[]; quotes: string[] }[];
   sources?: { url: string; vendor_id: string; source_type: string; retrieved_at: string; evidence_ids: string[] }[];
   limitations: string[];
   context?: string[];

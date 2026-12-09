@@ -155,6 +155,60 @@ class BedrockProvider:
 
         return await self._structured(PROMPTS[task], json.dumps(data, ensure_ascii=False), schema)
 
+    async def narrate(
+        self,
+        system: str,
+        documents: list[dict[str, Any]],
+        instruction: str,
+    ) -> tuple[list[dict[str, Any]], dict[str, int]]:
+        """Prose grounded in the supplied documents, with the API's native citations.
+
+        Citations cannot be combined with structured outputs, so this is a plain text call.
+        Each document is custom content: block 0 is a finding's claim, later blocks are its
+        excerpts, so a citation names an exact block. Returns text blocks with their citations
+        as plain data; the caller validates them."""
+        content: list[dict[str, Any]] = [
+            {
+                "type": "document",
+                "title": item["title"],
+                "source": {
+                    "type": "content",
+                    "content": [{"type": "text", "text": text} for text in item["blocks"]],
+                },
+                "citations": {"enabled": True},
+            }
+            for item in documents
+        ]
+        content.append({"type": "text", "text": instruction})
+        async with self._client() as client:
+            response = await client.messages.create(
+                model=self.model,
+                max_tokens=STRUCTURED_MAX_TOKENS,
+                system=system,
+                messages=cast(Any, [{"role": "user", "content": content}]),
+                output_config=cast(Any, {"effort": self.effort}),
+            )
+        if response.stop_reason == "refusal":
+            raise ModelRefusal("The model declined this request.")
+        if response.stop_reason == "max_tokens":
+            raise ValueError("The model response was incomplete.")
+        blocks = [
+            {
+                "text": block.text,
+                "citations": [
+                    {
+                        "document_index": citation.document_index,
+                        "cited_text": citation.cited_text,
+                    }
+                    for citation in (getattr(block, "citations", None) or [])
+                    if getattr(citation, "type", "") == "content_block_location"
+                ],
+            }
+            for block in cast(Any, response.content)
+            if getattr(block, "type", "") == "text"
+        ]
+        return blocks, usage_of(response)
+
     async def understand(
         self,
         messages: list[ChatMessage],

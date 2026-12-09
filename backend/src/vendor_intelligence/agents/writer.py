@@ -6,11 +6,13 @@ from uuid import uuid4
 from langgraph.runtime import Runtime
 
 from vendor_intelligence.domain.contracts import (
+    CitedSegment,
     Finding,
     Recommendation,
     Report,
     SynthesisCheck,
 )
+from vendor_intelligence.domain.narrative import finding_documents, has_citations, parse_segments
 from vendor_intelligence.domain.report import (
     blocking_gaps,
     conditions_for,
@@ -77,6 +79,57 @@ async def propose_and_check(
     return proposal, dropped_a + dropped_b + dropped_c
 
 
+async def cited_explanation(
+    state: ResearchState,
+    runtime: Runtime[ResearchContext],
+    recommendation: Recommendation,
+    by_reference: dict[str, Finding],
+) -> tuple[list[CitedSegment], str | None]:
+    """The rationale again, written with the API's native citations, then checked.
+
+    Returns the segments and, when the standard rationale is shown instead, the reason."""
+    points = [*recommendation.tradeoffs, *recommendation.risks, *recommendation.would_change]
+    refs = [*recommendation.finding_refs, *(key for point in points for key in point.finding_refs)]
+    evidence = [item for bundle in state["bundles"] for item in bundle.evidence]
+    documents, keys = finding_documents(
+        refs, state["findings"], evidence, state["plan"].candidates, state["requirements"]
+    )
+    if not documents:
+        return [], None
+    names = {item.id: item.name for item in state["plan"].candidates}
+    chosen = names.get(recommendation.preferred_vendor_id or "", "none")
+    instruction = f"Preferred vendor: {chosen}. Explain this decision: {recommendation.rationale}"
+    try:
+        blocks = await runtime.context.narrate(documents, instruction)
+    except Exception as error:
+        return [], f"A cited explanation could not be produced ({failure_reason(error)})."
+    segments = parse_segments(blocks, keys, documents)
+    if not has_citations(segments):
+        return (
+            [],
+            "The cited explanation carried no valid citation, so the standard rationale is shown.",
+        )
+    text = "".join(item.text for item in segments)
+    try:
+        checked = await runtime.context.call(
+            "verify_recommendation",
+            {
+                "recommendation": recommendation.model_copy(
+                    update={"rationale": text}
+                ).model_dump(),
+                "candidates": [item.model_dump() for item in state["plan"].candidates],
+                "requirements": [item.model_dump() for item in state["requirements"]],
+                "referenced_findings": [by_reference[key].model_dump() for key in keys],
+            },
+            SynthesisCheck,
+        )
+    except Exception as error:
+        return [], f"The cited explanation could not be checked ({failure_reason(error)})."
+    if not checked.faithful:
+        return [], f"The cited explanation was left out: the check rejected it ({checked.reason})."
+    return segments, None
+
+
 async def synthesize(state: ResearchState, runtime: Runtime[ResearchContext]) -> dict[str, Any]:
     stage("Lead agent: comparing verified findings and unresolved requirements")
     recommendation = Recommendation(
@@ -102,8 +155,8 @@ async def synthesize(state: ResearchState, runtime: Runtime[ResearchContext]) ->
         recommendation.would_change.extend(
             blocking_gaps(state["plan"].candidates, state["requirements"], state["findings"])
         )
+    problem: str | None = None
     if usable and eligible:
-        problem: str | None = None
         for attempt in range(1, LIMITS.max_synthesis_attempts + 1):
             try:
                 proposal, dropped = await propose_and_check(
@@ -135,6 +188,11 @@ async def synthesize(state: ResearchState, runtime: Runtime[ResearchContext]) ->
             limitations.append(
                 f"No supported synthesis was obtained ({problem}); inspect the comparison directly."
             )
+    segments: list[CitedSegment] = []
+    if usable and eligible and problem is None and runtime.context.can_cite:
+        segments, reason = await cited_explanation(state, runtime, recommendation, by_reference)
+        if reason:
+            limitations.append(reason)
     limitations.extend(
         [
             "Documentation research only; no buyer benchmarks or production tests were executed.",
@@ -182,5 +240,6 @@ async def synthesize(state: ResearchState, runtime: Runtime[ResearchContext]) ->
         unknowns=derive_unknowns(state["findings"]),
         sources=derive_sources(evidence),
         citations=derive_citations(evidence),
+        rationale_segments=segments,
     )
     return {"report": report}

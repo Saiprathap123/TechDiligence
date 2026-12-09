@@ -188,3 +188,18 @@ def test_the_export_endpoint_rejects_unknown_formats_and_malformed_reports():
     assert client.post("/api/v1/reports/export/exe", json=body).status_code == 422
     assert client.post("/api/v1/reports/export/pdf", json={"id": "nope"}).status_code == 422
     assert client.post("/api/v1/reports/export/pdf", json={**body, "extra": 1}).status_code == 422
+
+
+def test_a_cited_explanation_is_exported_with_its_source_numbers():
+    from vendor_intelligence.domain.contracts import CitedSegment
+
+    segments = [
+        CitedSegment(text="Alpha can be self-hosted", finding_refs=["a/r1"], quotes=["x"]),
+        CitedSegment(text=", but SSO is unverified.", finding_refs=[]),
+    ]
+    document = build_document(make_report(rationale_segments=segments))
+    assert document.sections[0].paragraphs == [
+        "Alpha can be self-hosted[1], but SSO is unverified."
+    ]
+    plain = build_document(make_report())
+    assert plain.sections[0].paragraphs == ["Alpha fits."]

@@ -79,18 +79,27 @@ def build_document(report: Report) -> Document:
     def need_text(requirement_id: str) -> str:
         return needs[requirement_id].text if requirement_id in needs else requirement_id
 
+    lookup = {(row.vendor_id, row.requirement_id): row for row in report.findings}
+
+    def ref_numbers(refs: list[str]) -> list[int]:
+        numbers: list[int] = []
+        for ref in refs:
+            vendor_id, _, requirement_id = ref.partition("/")
+            row = lookup.get((vendor_id, requirement_id))
+            if row:
+                numbers += cited(row.vendor_id, row.evidence_ids)
+        return numbers
+
     def points(items: list[ReportPoint]) -> list[str]:
-        found = {(row.vendor_id, row.requirement_id): row for row in report.findings}
-        lines = []
-        for point in items:
-            numbers = []
-            for ref in point.finding_refs:
-                vendor_id, _, requirement_id = ref.partition("/")
-                row = found.get((vendor_id, requirement_id))
-                if row:
-                    numbers += cited(row.vendor_id, row.evidence_ids)
-            lines.append(f"{point.text} {marks(numbers)}".strip())
-        return lines
+        return [f"{point.text} {marks(ref_numbers(point.finding_refs))}".strip() for point in items]
+
+    def rationale() -> str:
+        if not report.rationale_segments:
+            return report.recommendation.rationale
+        return "".join(
+            f"{item.text}{marks(ref_numbers(item.finding_refs))}"
+            for item in report.rationale_segments
+        )
 
     preferred = vendors.get(report.recommendation.preferred_vendor_id or "")
     heading = DECISION_TITLES[report.decision] + (f": {preferred}" if preferred else "")
@@ -106,7 +115,7 @@ def build_document(report: Report) -> Document:
     sections = [
         Section(
             heading,
-            paragraphs=[report.recommendation.rationale],
+            paragraphs=[rationale()],
             bullets=[f"Holds only if: {item}" for item in report.conditions],
         )
     ]

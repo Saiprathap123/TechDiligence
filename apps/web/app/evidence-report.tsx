@@ -68,7 +68,10 @@ export default function EvidenceComparison({ report, accepted }: { report: Evide
       {" "}Documentation findings are not production test results.</p>
     <h3>{!preferred ? "No supported choice yet" : report.decision === "conditional"
       ? `Conditional choice: ${preferred.name}` : `Provisional choice: ${preferred.name}`}</h3>
-    <p>{report.recommendation.rationale}</p>
+    {report.rationale_segments?.length ? <>
+      <p>{report.rationale_segments.map((item, index) => <span key={index}>{item.text}{marks(refNumbers(item.finding_refs))}</span>)}</p>
+      <p className="help">Written with Claude&apos;s native citations: each [n] opens the exact source excerpt it rests on.</p>
+    </> : <p>{report.recommendation.rationale}</p>}
     {!!report.conditions?.length && <section aria-labelledby="conditions-title">
       <h4 id="conditions-title">This choice holds only if</h4>
       <ul>{report.conditions.map((item, index) => <li key={index}>{item}</li>)}</ul>
