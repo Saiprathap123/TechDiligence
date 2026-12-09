@@ -93,6 +93,26 @@ character cap and each run adds about 2 KB, so roughly fifteen runs; guests keep
 report in the browser (earlier runs are summaries only); the signed-in report lookup and the new
 signed-in test need the CI database, and the `[n]` links have no browser test yet.
 
+Check before build for the session state (done after the fact, 2026-12-09; LangGraph docs read:
+persistence, checkpointers, add-memory, stores). The follow-up work used only basic graph features
+(a node, a conditional edge, custom stream events, the runtime context). Session state is hand
+built: `IntakeState` in the conversation's JSONB column, history in `conversation.messages`, and for
+guests a signed token. What LangGraph offers instead, and the decision for each:
+- Checkpointer with `thread_id` (short-term memory; `PostgresSaver` / `AsyncPostgresSaver` from
+  `langgraph-checkpoint-postgres`, `setup()` once, snapshot at every super-step). Adopt for durable
+  research runs and `interrupt()` acceptance (plan step 4), not as a replacement for our session
+  tables yet: those give owner scoping, idempotent request ids, replay and an audit trail, and the
+  docs describe no tenant isolation beyond `thread_id` and store namespaces. Not applicable to guests:
+  they are deliberately not persisted, and the in-memory saver is process-local. Needs its own
+  decision, with pruning of old checkpoints.
+- `RunSummary` stays: it is domain data (verdict per cell, decision, what changed), not a message
+  summary, so no LangGraph feature produces it.
+- Store (`PostgresStore`, cross-thread, namespaced): adopt for the shared evidence cache and a
+  user's standing requirements.
+- Long conversations: the docs offer `trim_messages`, `RemoveMessage` with the `add_messages`
+  reducer, and a summarize node; `SummarizationNode` is not in LangGraph core, it comes from the
+  separate `langmem` package. Adopt (langmem) when conversation compaction is built.
+
 ### Citations and downloads (2026-12-09)
 
 Check before build (Claude docs, read 2026-12-09):
