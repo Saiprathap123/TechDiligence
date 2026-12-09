@@ -51,6 +51,31 @@ plain code, because the project rules keep arithmetic and derivations out of the
   still passes. A full run through the app with real search is not done yet.
 - Not done yet: an eval that compares report quality across prompt versions (plan step 6).
 
+### Gap loop A/B and writer rejections (2026-12-09)
+
+Harness: `backend/evals/run_gap_loop_ab.py --live --case vector --rounds N` (real search, Bedrock,
+opt-in). One brief, three named vector databases, loop off versus on. Single runs, so only
+indicative; keyless Exa, no API key.
+
+| Loop | Seconds | Model calls | Input tokens | Cells met / unknown |
+|---|---|---|---|---|
+| off (0 rounds) | 82 | 31 | 144k | 9 / 3 |
+| on (up to 2) | 103 | 43 | 184k | 7 / 5 |
+
+Result: for the second pair in a row the loop cost about a quarter more and resolved no extra
+cells. It stays on for now (it is bounded and the design is sound), but it has not earned its
+cost; the next step is repeated runs on the other cases before deciding to tune or default it off.
+
+Side finding that mattered more: all runs abstained with "Recommendation adds unsupported
+assertions", with no reason shown. Captured inputs showed two causes. The checker only sees
+cited findings, so a true statement about an uncited finding was rejected; and it returned a
+verdict that contradicted its own reason, and called our "human review required" note an
+invented claim. Fixes: the report now shows the checker's reason; the synthesis prompt requires
+a citation for every vendor claim (v7); the checker's schema puts `reason` before `faithful`
+and its prompt says review notes and choosing among eligible vendors are not factual claims.
+After that the same case produced a conditional recommendation the checker accepted. The
+opt-in verifier eval still passes.
+
 ### Verifier-to-lead gap loop (2026-12-08)
 
 Built on LangGraph's documented evaluator-optimizer pattern (a conditional edge off `verify`, `Send` for focused follow-ups, a reducer that replaces a candidate's bundle); the gap decisions and the no-progress stop are ours because nothing documents them. After verification, a gap is a requirement cell still `unknown` on a candidate whose sources were verified (the computed spending requirement is excluded). The lead (one structured model call per round, `review`) chooses `retry` with a new search angle or `accept_unknown` per gap, seeing the earlier claim, the verifier's reason, queries tried and pages read. Retries run the same researcher agent on its existing workspace, restricted to the unresolved requirements; only changed findings are re-verified (a cache keyed by the exact cited passages). The loop stops for any of three independent reasons: nothing unresolved, `max_gap_rounds` (2), or a round that resolved no cell. A failed review is skipped through an error handler. Cost per round is one lead call, the follow-up agent steps and a verifier call for changed findings only.
