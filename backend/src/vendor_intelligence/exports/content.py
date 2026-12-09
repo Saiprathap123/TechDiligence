@@ -119,6 +119,9 @@ def build_document(report: Report) -> Document:
             bullets=[f"Holds only if: {item}" for item in report.conditions],
         )
     ]
+    if report.changes:
+        title = "What changed since the previous comparison"
+        sections.append(Section(title, bullets=list(report.changes)))
     for title, items in (
         ("Tradeoffs", report.recommendation.tradeoffs),
         ("Risks", report.recommendation.risks),

@@ -151,6 +151,18 @@ class SyntheticResearchModel(ScriptedResearcher):
             )
         elif task == "verify_recommendation":
             value = SynthesisCheck(faithful=True, reason="Only supplied verified facts are used.")
+        elif task == "answer_question":
+            from vendor_intelligence.domain.followup import ReportAnswer
+
+            first = data["report"]["findings"][0]
+            value = ReportAnswer(
+                kind="about_report",
+                answer=f"{first['vendor']}: {first['claim']}",
+                finding_refs=[first["ref"]],
+                gaps=[],
+            )
+        elif task == "verify_answer":
+            value = SynthesisCheck(faithful=True, reason="Every statement is in the report.")
         else:
             value = Recommendation(
                 preferred_vendor_id="v1",

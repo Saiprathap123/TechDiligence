@@ -19,6 +19,7 @@ from starlette.types import Receive, Scope, Send
 from vendor_intelligence.agents.chat import PROMPT_VERSION, ChatContext, chat_graph
 from vendor_intelligence.api.auth import bearer, current_user
 from vendor_intelligence.domain.chat_contracts import ChatMessage, ChatRequest
+from vendor_intelligence.domain.followup import trusted_report
 from vendor_intelligence.domain.intake import IntakeState, read_guest_state, sign_guest_state
 from vendor_intelligence.graph.state import ResearchContext, ResearchModel
 from vendor_intelligence.limits import LIMITS
@@ -165,6 +166,7 @@ async def chat(
                 messages,
                 routing,
                 intake=intake,
+                report=trusted_report(request.report, intake),
             )
     except IntegrityError as error:
         slots.release()
@@ -264,7 +266,7 @@ async def chat(
                     else nullcontext()
                 ):
                     async for event in chat_graph.astream(
-                        {"messages": turn.messages, "intake": turn.intake},
+                        {"messages": turn.messages, "intake": turn.intake, "report": turn.report},
                         context=ChatContext(provider, context),
                         stream_mode="custom",
                     ):

@@ -12,8 +12,9 @@ import jwt
 from pydantic import BaseModel, ConfigDict, Field
 
 from vendor_intelligence.domain.chat_contracts import ChatMessage
+from vendor_intelligence.domain.session import RunSummary
 
-SUMMARY_PROMPT_VERSION = "intake-understanding-v3"
+SUMMARY_PROMPT_VERSION = "intake-understanding-v4"
 _guest_key = secrets.token_bytes(32)
 _audience = "techdiligence:guest-intake-state"
 
@@ -62,7 +63,9 @@ class IntakeState(BaseModel):
     ]
     brief: Brief
     report_id: UUID | None = None
-    report_summary: str | None = Field(default=None, max_length=5000)
+    report_summary: str | None = Field(default=None, max_length=5000)  # old states only
+    runs: list[RunSummary] = Field(default_factory=list)
+    report_hash: str | None = Field(default=None, max_length=64)
 
 
 def verify_brief(brief: Brief, messages: list[ChatMessage]) -> None:
@@ -97,7 +100,10 @@ def apply_decision(
             raise ValueError("Confirmation cannot silently replace the reviewed brief")
         verify_brief(decision.brief, messages)
         snapshot = IntakeState(
-            brief_id=uuid4(), phase="awaiting_confirmation", brief=decision.brief
+            brief_id=uuid4(),
+            phase="awaiting_confirmation",
+            brief=decision.brief,
+            runs=state.runs if state else [],  # a revised brief keeps what was learned before
         )
         structured = render_brief(snapshot.brief)
         text = f"{decision.reply.strip()}\n\n{structured}" if decision.reply.strip() else structured
@@ -112,7 +118,15 @@ def apply_decision(
         return (
             "Your reviewed comparison is accepted. "
             "Its evidence and limitations remain part of the record.",
-            state.model_copy(update={"phase": "completed"}),
+            state.model_copy(
+                update={
+                    "phase": "completed",
+                    "runs": [
+                        *state.runs[:-1],
+                        *(item.model_copy(update={"accepted": True}) for item in state.runs[-1:]),
+                    ],
+                }
+            ),
         )
     if state.phase == "completed":
         return (

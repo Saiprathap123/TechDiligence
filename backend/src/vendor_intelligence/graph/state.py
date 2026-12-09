@@ -30,6 +30,7 @@ from vendor_intelligence.domain.pricing import (
     PricePlan,
     UsageScenario,
 )
+from vendor_intelligence.domain.session import RunSummary
 from vendor_intelligence.providers.errors import (
     BAD_REQUEST_ERRORS,
     QUOTA_ERRORS,
@@ -211,6 +212,7 @@ def merge_bundles(left: list[Bundle], right: list[Bundle]) -> list[Bundle]:
 
 class ResearchState(TypedDict, total=False):
     intake: IntakeState
+    previous_runs: list[RunSummary]
     requirements: list[Requirement]
     plan: ResearchPlan
     candidate: Candidate

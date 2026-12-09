@@ -76,6 +76,10 @@ export default function EvidenceComparison({ report, accepted }: { report: Evide
       <h4 id="conditions-title">This choice holds only if</h4>
       <ul>{report.conditions.map((item, index) => <li key={index}>{item}</li>)}</ul>
     </section>}
+    {!!report.changes?.length && <section aria-labelledby="changes-title">
+      <h4 id="changes-title">What changed since the previous comparison</h4>
+      <ul>{report.changes.map((item, index) => <li key={index}>{item}</li>)}</ul>
+    </section>}
     {points("Tradeoffs", report.recommendation.tradeoffs)}
     {points("Risks", report.recommendation.risks)}
     {points("What would change this decision", report.recommendation.would_change)}

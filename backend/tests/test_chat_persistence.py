@@ -440,3 +440,53 @@ def test_existing_ten_turn_conversation_can_finish_with_an_owned_recap(clients, 
         assert run.routing["selected_model"] == "synthetic-model"
         assert run.usage["output_tokens"] == 15
         assert run.response_state["phase"] == "awaiting_confirmation"
+
+
+def test_a_signed_in_followup_is_answered_from_the_report_stored_with_the_conversation(
+    clients, database
+):
+    class Provider(SyntheticResearchModel):
+        model = "synthetic-model"
+
+        async def understand(self, messages, state):
+            if state is None:
+                return summary(messages), {"input_tokens": 20, "output_tokens": 30}
+            if state.phase == "awaiting_confirmation":
+                return UnderstandingDecision(intent="confirm", brief=None, reply=""), {}
+            return UnderstandingDecision(intent="respond", brief=None, reply=""), {}
+
+    app.dependency_overrides[get_provider] = lambda: Provider()
+    client, _ = clients
+    first = events(
+        client.post(
+            "/api/v1/chat/stream",
+            json={"request_id": str(uuid4()), "message": "Observability with a $200 budget"},
+        )
+    )
+    conversation = first[0]["conversation_id"]
+    second = events(
+        client.post(
+            "/api/v1/chat/stream",
+            json={
+                "request_id": str(uuid4()),
+                "conversation_id": conversation,
+                "message": "That captures my needs; take the next step",
+            },
+        )
+    )
+    assert second[-1]["report"] is not None and len(second[-1]["intake"]["runs"]) == 1
+    asked = events(
+        client.post(
+            "/api/v1/chat/stream",
+            json={
+                "request_id": str(uuid4()),
+                "conversation_id": conversation,
+                "message": "Why that first finding?",
+            },
+        )
+    )
+    text = "".join(item.get("text", "") for item in asked if item["type"] == "delta")
+    assert text.startswith("v1: ") and text.rstrip().endswith("]")
+    assert asked[-1]["intake"]["phase"] == "report_review"
+    assert asked[-1]["report"] is None  # an answer is not a new report
+    assert len(asked[-1]["intake"]["runs"]) == 1

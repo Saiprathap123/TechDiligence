@@ -1,4 +1,4 @@
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -21,6 +21,8 @@ class ChatRequest(BaseModel):
     message: MessageText
     history: list[ChatMessage] = Field(default_factory=list)
     state_token: str | None = Field(default=None, max_length=32768)
+    # Guests only: the report they hold, accepted only if it matches the signed state.
+    report: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def complete_turns(self) -> Self:
