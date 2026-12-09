@@ -109,7 +109,8 @@ def main() -> int:
     elif args.recommendation_only:
         result = asyncio.run(check_recommendations())
     else:
-        result = asyncio.run(evaluate(Path(__file__).with_name("research_cases.json").read_bytes()))
+        corpus = Path(__file__).parent / "corpus" / "cedar_maple.json"
+        result = asyncio.run(evaluate(corpus.read_bytes()))
     print(json.dumps(result, indent=2))
     return 0 if result["passed"] else 1
 

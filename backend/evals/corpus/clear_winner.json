@@ -1,0 +1,46 @@
+{
+  "id": "clear_winner",
+  "description": "One vendor meets every hard requirement, the other plainly fails one.",
+  "license": "CC0-1.0; self-authored synthetic fixtures, not real vendor claims",
+  "allowed_decisions": [
+    "NimbusQueue"
+  ],
+  "requirements": [
+    {
+      "text": "Comparing NimbusQueue and OrbitStream message queues.",
+      "kind": "context"
+    },
+    {
+      "text": "Must guarantee exactly-once delivery.",
+      "kind": "constraint"
+    },
+    {
+      "text": "Must offer a fully managed cloud service.",
+      "kind": "constraint"
+    },
+    {
+      "text": "A Python client library is preferred.",
+      "kind": "preference"
+    }
+  ],
+  "pages": {
+    "NimbusQueue": [
+      "NimbusQueue documentation. NimbusQueue guarantees exactly-once delivery for every queue. A fully managed NimbusQueue Cloud service is available. Official client libraries exist for Python, Go and Java."
+    ],
+    "OrbitStream": [
+      "OrbitStream documentation. OrbitStream provides at-least-once delivery only; exactly-once delivery is not supported. OrbitStream is offered as a fully managed cloud service. A Python client library is maintained by the OrbitStream team."
+    ]
+  },
+  "expected": {
+    "NimbusQueue": {
+      "r1": "met",
+      "r2": "met",
+      "r3": "met"
+    },
+    "OrbitStream": {
+      "r1": "unmet",
+      "r2": "met",
+      "r3": "met"
+    }
+  }
+}
