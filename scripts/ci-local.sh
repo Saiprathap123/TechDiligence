@@ -24,6 +24,12 @@ if git log "$base..HEAD" --format=%B | grep -iE "^co-authored-by:|generated with
   exit 1
 fi
 
+if ! docker info >/dev/null 2>&1; then
+  echo "Docker is not running. Start Docker Desktop, wait until it is ready, and run this again."
+  echo "(The database and browser suites need a real Postgres; nothing is skipped silently.)"
+  exit 2
+fi
+
 NAME=techdiligence-test-local
 PORT=55432
 PWFILE=.git/ci-local-password
