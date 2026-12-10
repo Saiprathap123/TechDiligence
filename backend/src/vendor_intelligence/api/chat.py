@@ -183,11 +183,16 @@ async def resume(
         # Ownership first: a conversation that is not the caller's is not found, and says nothing
         # about its saved state.
         await run_in_threadpool(store.conversation, user, conversation_id)
-        if not await has_pending_work(engine, conversation_id):
-            raise NothingToResume
+        # A request that was already answered is answered again, whatever the thread says now.
         turn = await run_in_threadpool(
-            store.prepare_resume, user, conversation_id, request.request_id, routing
+            store.replayed_resume, user, conversation_id, request.request_id
         )
+        if turn is None:
+            if not await has_pending_work(engine, conversation_id):
+                raise NothingToResume
+            turn = await run_in_threadpool(
+                store.prepare_resume, user, conversation_id, request.request_id, routing
+            )
     except NothingToResume:
         slots.release()
         raise HTTPException(

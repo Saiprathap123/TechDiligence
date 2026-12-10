@@ -128,6 +128,40 @@ class ChatStore:
                 run.id, conversation.id, messages, run.routing, intake=intake, report=report
             )
 
+    @staticmethod
+    def _resume_replay(
+        session: Session, owner: UUID, conversation_id: UUID, request_id: UUID
+    ) -> Turn | None:
+        """The answer to a resume request that was already served, or None. A request id that was
+        used for anything else is a conflict."""
+        existing = session.scalar(
+            select(ChatRun).where(ChatRun.owner_id == owner, ChatRun.request_id == request_id)
+        )
+        if existing is None:
+            return None
+        if (
+            existing.conversation_id != conversation_id
+            or existing.user_input != RESUME_INPUT
+            or existing.status != "completed"
+        ):
+            raise ChatConflict
+        return Turn(
+            existing.id,
+            existing.conversation_id,
+            [],
+            existing.routing,
+            existing.reply,
+            existing.usage,
+            intake=IntakeState.model_validate(existing.response_state)
+            if existing.response_state
+            else None,
+            replay_report=existing.report,
+        )
+
+    def replayed_resume(self, owner: UUID, conversation_id: UUID, request_id: UUID) -> Turn | None:
+        with Session(self.engine, expire_on_commit=False) as session, session.begin():
+            return self._resume_replay(session, owner, conversation_id, request_id)
+
     def prepare_resume(
         self,
         owner: UUID,
@@ -138,28 +172,9 @@ class ChatStore:
         """A run that continues the conversation's last unanswered turn. It adds no message: the
         user's message is already stored, and the saved graph state carries the rest."""
         with Session(self.engine, expire_on_commit=False) as session, session.begin():
-            existing = session.scalar(
-                select(ChatRun).where(ChatRun.owner_id == owner, ChatRun.request_id == request_id)
-            )
-            if existing:
-                if (
-                    existing.conversation_id != conversation_id
-                    or existing.user_input != RESUME_INPUT
-                    or existing.status != "completed"
-                ):
-                    raise ChatConflict
-                return Turn(
-                    existing.id,
-                    existing.conversation_id,
-                    [],
-                    existing.routing,
-                    existing.reply,
-                    existing.usage,
-                    intake=IntakeState.model_validate(existing.response_state)
-                    if existing.response_state
-                    else None,
-                    replay_report=existing.report,
-                )
+            replay = self._resume_replay(session, owner, conversation_id, request_id)
+            if replay is not None:
+                return replay
             conversation = session.scalar(
                 select(Conversation)
                 .where(Conversation.id == conversation_id, Conversation.owner_id == owner)
