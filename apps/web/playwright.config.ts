@@ -5,6 +5,9 @@ const origin = process.env.BROWSER_TEST_ORIGIN ?? "http://127.0.0.1:3000";
 
 export default defineConfig({
   testDir: "./tests",
+  // The test servers add artificial delays and run research, so the default 5 seconds is too
+  // tight on a loaded machine or a slower CI runner. This only slows a failure, never a pass.
+  expect: { timeout: 20_000 },
   use: { baseURL: origin, ...devices["Desktop Chrome"] },
   webServer: [{
     command: `"${resolve("../../backend/.venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python")}" ../../backend/tests/browser_server.py`,
