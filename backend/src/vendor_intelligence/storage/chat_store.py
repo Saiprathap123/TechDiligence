@@ -16,10 +16,6 @@ class ChatConflict(Exception):
     pass
 
 
-class ChatLimit(Exception):
-    pass
-
-
 class ConversationNotFound(Exception):
     pass
 
@@ -294,8 +290,6 @@ class ChatStore:
             )
             if run is None or run.status != "running":
                 raise ConversationNotFound
-            if len(run.steps) >= 5000:
-                raise ChatLimit
             run.steps = [*run.steps, entry]
 
     def history(self, owner: UUID, limit: int, offset: int) -> list[dict[str, object]]:
