@@ -118,7 +118,6 @@ async def execute_research(
     async for mode, event in research_graph.astream(
         {"intake": intake, "bundles": [], "previous_runs": list(intake.runs)},
         context=runtime.context.research,
-        config={"max_concurrency": 2},
         stream_mode=["custom", "values"],
     ):
         if mode == "custom":

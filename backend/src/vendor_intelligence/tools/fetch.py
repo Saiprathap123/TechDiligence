@@ -19,7 +19,7 @@ from vendor_intelligence.tools.hosts import url_is_official
 USER_AGENT = "TechDiligenceResearch/0.1"
 
 
-MAX_BYTES = 2_000_000
+MAX_BYTES = 25_000_000  # a security guard; the pricing pages that matter exceed 2 MB
 REDIRECT_STATUSES = (301, 302, 303, 307, 308)
 MAX_REDIRECTS = 3
 

@@ -86,10 +86,10 @@ class ResearchSources:
                     text = "\n".join(
                         block.text for block in result.content if block.type == "text"
                     )
-                    if len(text) > 60000:
+                    if len(text) > 1_000_000:
                         raise SearchUnavailable("The search response was too large.")
                     urls = re.findall(r"(?m)^URL: (https://[^\s]+)", text)
-                    return list(dict.fromkeys(urls))[:5]
+                    return list(dict.fromkeys(urls))
         except Exception as error:
             raise search_failure(error) from None
 

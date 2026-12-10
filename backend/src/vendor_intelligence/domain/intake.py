@@ -40,7 +40,7 @@ class BriefItem(BaseModel):
 
 class Brief(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    items: list[BriefItem] = Field(min_length=1, max_length=10)
+    items: list[BriefItem] = Field(min_length=1)
 
 
 class UnderstandingDecision(BaseModel):

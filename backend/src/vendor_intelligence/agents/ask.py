@@ -105,11 +105,11 @@ async def confirm_plan(state: ResearchState, runtime: Runtime[ResearchContext]) 
                 continue
             added.append(candidate_from_name(name, taken | {item.id for item in added}))
         final = [*chosen, *added]
-        if 2 <= len(final) <= 5:
+        if len(final) >= 2:
             note = "Buyer reviewed the candidates: " + ", ".join(item.name for item in final) + "."
             return {"plan": plan.model_copy(update={"candidates": final}), "notes": [note]}
         question = question.model_copy(
-            update={"question": "Please keep between two and five candidates to compare."}
+            update={"question": "Please keep at least two candidates to compare."}
         )
     return {"notes": ["The candidate list was left as the lead planned it."]}
 

@@ -59,7 +59,7 @@ from vendor_intelligence.storage.database import get_engine
 from vendor_intelligence.tools.search import ResearchSources
 
 router = APIRouter(prefix="/api/v1/chat", tags=["agent chat"])
-slots = threading.BoundedSemaphore(2)
+slots = threading.BoundedSemaphore(LIMITS.request_slots)
 logger = logging.getLogger(__name__)
 
 

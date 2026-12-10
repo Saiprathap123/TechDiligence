@@ -235,7 +235,7 @@ def test_skipping_the_question_researches_the_candidates_as_planned(clients):
     assert detail(client, conversation)["messages"][-2]["content"] == "Candidates: skipped"
 
 
-def test_the_buyer_must_keep_between_two_and_five_candidates(clients):
+def test_the_buyer_must_keep_at_least_two_candidates(clients):
     client, _ = clients
     model = Model()
     conversation = start(client, model)
@@ -243,7 +243,7 @@ def test_the_buyer_must_keep_between_two_and_five_candidates(clients):
     # One candidate is too few: the run asks again instead of failing.
     again = events(answer(client, conversation, {"plan": {"selected": ["v1"]}}))
     asked = next(item for item in again if item["type"] == "question")["questions"]
-    assert asked[0]["question"] == "Please keep between two and five candidates to compare."
+    assert asked[0]["question"] == "Please keep at least two candidates to compare."
     assert not model.tasks
     done = events(answer(client, conversation, {"plan": {"selected": ["v1"], "text": "Beta"}}))
     assert [item["name"] for item in done[-1]["report"]["candidates"]] == ["v1", "Beta"]

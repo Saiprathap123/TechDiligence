@@ -59,14 +59,14 @@ TOOLS = [
     _tool(
         "search_web",
         "Search the vendor's verified official sources. Returns candidate URLs only.",
-        {"queries": {"type": "array", "items": {"type": "string"}, "maxItems": 3}},
+        {"queries": {"type": "array", "items": {"type": "string"}}},
         ["queries"],
     ),
     _tool(
         "fetch_pages",
         "Load pages into your workspace. Use URLs from search_web or the same website. "
         "Returns page ids and sizes, not the text; read passages next.",
-        {"urls": {"type": "array", "items": {"type": "string"}, "maxItems": 4}},
+        {"urls": {"type": "array", "items": {"type": "string"}}},
         ["urls"],
     ),
     _tool(
@@ -74,7 +74,7 @@ TOOLS = [
         "Keyword-search one loaded page. Returns the best matching passages with ids.",
         {
             "page_id": {"type": "string"},
-            "queries": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
+            "queries": {"type": "array", "items": {"type": "string"}},
         },
         ["page_id", "queries"],
     ),
@@ -84,7 +84,7 @@ TOOLS = [
         {
             "page_id": {"type": "string"},
             "start": {"type": "integer", "minimum": 0},
-            "count": {"type": "integer", "minimum": 1, "maximum": 6},
+            "count": {"type": "integer", "minimum": 1},
         },
         ["page_id", "start", "count"],
     ),
@@ -97,7 +97,7 @@ TOOLS = [
             "requirement_id": {"type": "string"},
             "claim": {"type": "string", "description": "One factual sentence, under 300 chars."},
             "verdict": {"type": "string", "enum": list(VERDICTS)},
-            "passage_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
+            "passage_ids": {"type": "array", "items": {"type": "string"}},
         },
         ["requirement_id", "claim", "verdict", "passage_ids"],
     ),
@@ -132,7 +132,7 @@ TOOLS = [
                 "type": "boolean",
                 "description": "Free software you run yourself.",
             },
-            "passage_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
+            "passage_ids": {"type": "array", "items": {"type": "string"}},
         },
         ["name", "passage_ids"],
     ),
@@ -223,7 +223,7 @@ class PassageStore:
         last = min(self.count(page_id), start + count)
         return [self.show(page_id, index) for index in range(max(0, start), last)]
 
-    def find(self, page_id: str, queries: list[str], limit: int = 6) -> list[dict[str, str]]:
+    def find(self, page_id: str, queries: list[str], limit: int = 20) -> list[dict[str, str]]:
         page = self.pages[page_id]
         phrases = [q.casefold().strip() for q in queries if q.strip()]
         terms = {
@@ -348,7 +348,7 @@ def render_task(state: AgentState) -> str:
     lines.append("Not yet recorded: " + (", ".join(missing) if missing else "none"))
     if ws.progress:
         lines.append("Earlier steps (oldest first):")
-        lines.extend(ws.progress[-40:])
+        lines.extend(ws.progress)
     lines.append("Call the next tool.")
     return "\n".join(lines)
 
@@ -406,7 +406,7 @@ async def run_tool(
     store = ws.store
 
     if name == "search_web":
-        queries = [q[:300] for q in as_list(args.get("queries"))][:3]
+        queries = [q[:300] for q in as_list(args.get("queries"))]
         results: list[dict[str, Any]] = []
         for query in queries:
             try:
@@ -430,7 +430,7 @@ async def run_tool(
         return {"results": results}, f"search_web {queries} -> {count} URLs"
 
     if name == "fetch_pages":
-        urls = as_list(args.get("urls"))[:4]
+        urls = as_list(args.get("urls"))
         loaded: list[dict[str, Any]] = []
         notes: list[str] = []
         for url in urls:
@@ -468,11 +468,11 @@ async def run_tool(
         if page_id not in store.pages:
             return {"error": f"Unknown page_id {page_id!r}"}, f"{name} unknown page"
         if name == "find_in_page":
-            queries = as_list(args.get("queries"))[:3]
+            queries = as_list(args.get("queries"))
             found = store.find(page_id, queries)
             ids = ",".join(item["passage_id"] for item in found) or "no matches"
             return {"passages": found}, f"find_in_page {page_id} {queries} -> {ids}"
-        start, count = int(args.get("start", 0)), min(int(args.get("count", 3)), 6)
+        start, count = int(args.get("start", 0)), max(int(args.get("count", 3)), 1)
         read = store.read(page_id, start, count)
         return {"passages": read}, f"read_passages {page_id} from {start} -> {len(read)} passages"
 

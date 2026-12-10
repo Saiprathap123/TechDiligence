@@ -148,6 +148,30 @@ The checkpointed thread can now be continued by the user.
   wording. The old hard cap of 5,000 recorded steps per run is removed (2026-12-10); run length is
   bounded by the step budgets and loop limits, not by how many routing records are kept.
 
+### Limits removed or raised for full-capability testing (2026-12-10)
+
+Owner's direction: test full capability first. Removed (old value in brackets); put back later only
+with a measured reason.
+- Plan and brief shape: candidates per plan [max 5], requirements per plan and brief [max 10],
+  findings and checks per model call [max 10], follow-up decisions [max 40], evidence ids per finding
+  and quotes per finding [max 4].
+- Researcher tool arguments: queries per search [3], URLs per fetch [4], queries per find [3],
+  passages per read [6], passage ids per finding [4] and per price plan [6]; the researcher's
+  earlier-steps window [last 40]; search results kept per query [5]; passages returned by find [6, now 20].
+- Parallelism: research workers at once [2, now unbounded], model-call semaphore [2, now 16 via
+  `MODEL_CONCURRENCY`], chat requests at once [2, now 16 via `CHAT_CONCURRENCY`]. Providers' own rate
+  limits still apply.
+- Loops: follow-up gap rounds [2, now 5 via `MAX_GAP_ROUNDS`, the no-progress rule still ends it early];
+  questions per candidate [2, now 4], per run [8, now 20], pauses [3, now 6].
+- Fetch: page size [2 MB, now 25 MB: the Identity Platform pricing page exceeded 2 MB and was refused],
+  per-request time [8 s, now 20 s], search response size [60 kB, now 1 MB].
+Kept on purpose: SSRF protection, public HTTPS only, no cross-domain redirects (three same-domain
+ones allowed), robots, the 25 MB and time limits above as security guards, `agent_max_steps` 80 and the
+run timeout as termination guards, the researcher idle timeout, and the Bedrock output-token
+settings (8,000 agent / 16,000 structured: a required request parameter, truncation is a risk to
+watch, unverified for Sonnet 5.5's maximum). Also kept: how much of the conversation a researcher
+sees per step (last three turns plus the ledger): it is context management, not a cap on research.
+
 ### Asking the person mid-run (2026-12-10)
 
 Goal (owner): when an agent reaches a decision it cannot make alone, it stops and asks, and the

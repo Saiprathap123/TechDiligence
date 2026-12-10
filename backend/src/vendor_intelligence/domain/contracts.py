@@ -42,8 +42,8 @@ class Criterion(StrictModel):
 
 
 class ResearchPlan(StrictModel):
-    candidates: list[Candidate] = Field(min_length=2, max_length=5)
-    criteria: list[Criterion] = Field(min_length=1, max_length=10)
+    candidates: list[Candidate] = Field(min_length=2)
+    criteria: list[Criterion] = Field(min_length=1)
 
 
 SourceType = Literal["official_documentation", "independent", "community"]
@@ -65,11 +65,11 @@ class ProposedFinding(StrictModel):
     requirement_id: str = Field(max_length=40)
     claim: str = Field(min_length=1, max_length=350)
     verdict: Literal["met", "unmet", "unknown", "conflicting"]
-    evidence_ids: list[str] = Field(max_length=4)
+    evidence_ids: list[str]
 
 
 class ResearchFindings(StrictModel):
-    findings: list[ProposedFinding] = Field(max_length=10)
+    findings: list[ProposedFinding]
 
 
 class Quotation(StrictModel):
@@ -80,11 +80,11 @@ class DraftFinding(StrictModel):
     requirement_id: str = Field(max_length=40)
     claim: str = Field(min_length=1, max_length=350)
     verdict: Literal["met", "unmet", "unknown", "conflicting"]
-    quotes: list[Quotation] = Field(max_length=4)
+    quotes: list[Quotation]
 
 
 class ResearchDraft(StrictModel):
-    findings: list[DraftFinding] = Field(max_length=10)
+    findings: list[DraftFinding]
 
 
 class Verification(StrictModel):
@@ -102,7 +102,7 @@ class Verification(StrictModel):
 
 
 class Verifications(StrictModel):
-    checks: list[Verification] = Field(max_length=10)
+    checks: list[Verification]
 
 
 class Finding(ProposedFinding):
@@ -186,7 +186,7 @@ class FollowUp(StrictModel):
 
 
 class GapReview(StrictModel):
-    decisions: list[FollowUp] = Field(max_length=40)
+    decisions: list[FollowUp]
 
 
 class CostEstimate(StrictModel):

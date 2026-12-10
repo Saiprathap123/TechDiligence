@@ -32,6 +32,7 @@ from vendor_intelligence.domain.pricing import (
 )
 from vendor_intelligence.domain.questions import Question
 from vendor_intelligence.domain.session import RunSummary
+from vendor_intelligence.limits import LIMITS
 from vendor_intelligence.providers.errors import (
     BAD_REQUEST_ERRORS,
     QUOTA_ERRORS,
@@ -101,7 +102,9 @@ class ResearchContext:
     calls: int = 0
     usage: dict[str, int] = field(default_factory=dict)
     cost_usd: float = 0.0
-    semaphore: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(2))
+    semaphore: asyncio.Semaphore = field(
+        default_factory=lambda: asyncio.Semaphore(LIMITS.model_concurrency)
+    )
     quota_exhausted: bool = False
     # Each researcher's working state by candidate id, so a failed or timed-out researcher's
     # partial findings can still be recovered by its error handler.

@@ -24,6 +24,7 @@ from vendor_intelligence.domain.questions import (
     question_message,
 )
 from vendor_intelligence.graph.state import ResearchContext
+from vendor_intelligence.limits import LIMITS
 
 
 def question(**changes):
@@ -184,7 +185,12 @@ def test_the_agent_may_ask_a_few_distinct_questions_and_no_more():
     assert again["ok"] and len(asked) == 1
     queue_question({"question": "Which region?", "kind": "weird"}, state, runtime)
     assert asked[1].kind == "scope"  # an unknown kind falls back to scope
+    for number in range(2, LIMITS.max_questions_per_candidate):
+        queue_question({"question": f"Another question {number}?"}, state, runtime)
+    assert len(asked) == LIMITS.max_questions_per_candidate
     refused, note = queue_question({"question": "And which plan?"}, state, runtime)
-    assert "error" in refused and "limit" in note and len(asked) == 2
+    assert (
+        "error" in refused and "limit" in note and len(asked) == LIMITS.max_questions_per_candidate
+    )
     empty, _ = queue_question({"question": "  "}, agent_state(), runtime)
     assert "error" in empty
