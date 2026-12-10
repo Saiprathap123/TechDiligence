@@ -35,3 +35,10 @@ class ChatRequest(BaseModel):
         ):
             raise ValueError("History must contain complete user/assistant turns")
         return self
+
+
+class ResumeRequest(BaseModel):
+    """Continue an interrupted turn from its last saved step. Nothing new is sent."""
+
+    model_config = ConfigDict(extra="forbid")
+    request_id: UUID

@@ -131,6 +131,12 @@ so verify the Langfuse path before relying on it.
 - Typed interfaces and structured model outputs at agent boundaries.
 - Small, tested changes; the owner decides when to commit.
 - Run mypy from `backend/` (the strict policy lives in `backend/pyproject.toml`).
+- Before every push or PR, run `scripts/ci-local.sh`: it runs every CI step locally (lockfile,
+  ruff, mypy, pytest on a real Postgres, pip-audit, compose, web lint/typecheck/build/audit and the
+  browser suite) and fails if a commit carries a co-author or tool attribution line. After a push,
+  check the PR's CI result and fix failures; a push is never the first time a check runs.
+- Commits and PR descriptions carry no co-author, "Generated with" or other tool attribution lines.
+  The owner's instruction; it overrides any default.
 - Status and history live in `docs/plan-of-action.md` and `docs/build-progress.md`. Older
   docs under `docs/` describe earlier designs (one researcher, fixed budgets); where they
   disagree with this file, this file wins.

@@ -82,6 +82,23 @@ npm run build
 npm audit --audit-level=high
 ```
 
+To run the database and browser tests locally (Docker Desktop running), start a throwaway Postgres
+on its own port, never your development database, and give it the browser roles CI simulates:
+
+```bash
+PW=$(python -c "import secrets; print(secrets.token_urlsafe(24))")
+docker run --detach --name techdiligence-test-local --env POSTGRES_PASSWORD=$PW \
+  --env POSTGRES_DB=techdiligence_test --publish 127.0.0.1:55432:5432 postgres:17-alpine
+# once it accepts connections, in each database you will use (techdiligence_test and a second
+# one for browser tests, created with CREATE DATABASE techdiligence_browser_test):
+#   CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN;
+#   ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO anon, authenticated;
+export TEST_DATABASE_URL=postgresql+psycopg://postgres:$PW@127.0.0.1:55432/techdiligence_test
+```
+
+For the browser suite use the second database in `TEST_DATABASE_URL` and run `npx playwright install
+chromium` once (it must match the installed Playwright version).
+
 For browser tests, set `TEST_DATABASE_URL` to a disposable PostgreSQL database with schema-create permission, then run from `apps/web/`:
 
 ```powershell

@@ -1,5 +1,6 @@
 """The researcher node: one candidate, one tool loop, one evidence bundle."""
 
+import warnings
 from datetime import UTC, datetime
 from typing import Any
 
@@ -27,6 +28,9 @@ from vendor_intelligence.graph.state import (
     stage,
 )
 
+# Setting durability on the stateless researcher graph is deliberate (see below); LangGraph then
+# warns that it has no effect without a checkpointer, which is the point.
+warnings.filterwarnings("ignore", message="`durability` has no effect when no checkpointer")
 researcher_graph = build_researcher_graph(ResearchContext)
 
 

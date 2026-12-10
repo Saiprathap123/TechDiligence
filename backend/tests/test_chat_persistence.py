@@ -593,3 +593,107 @@ def test_signed_in_steps_are_saved_under_the_conversation_thread_and_read_back(c
             connection.execute(text("SELECT count(DISTINCT thread_id) FROM checkpoints")).scalar()
             == 1
         )
+
+
+def test_a_turn_stopped_before_research_is_resumed_from_its_saved_step(clients, database):
+    import httpx
+    from groq import RateLimitError
+
+    from vendor_intelligence.storage.chat_models import ChatRun
+
+    class Provider(SyntheticResearchModel):
+        model = "synthetic-model"
+        quota_once = True
+
+        async def understand(self, messages, state):
+            if state is None:
+                return summary(messages), {}
+            if state.phase == "awaiting_confirmation":
+                return UnderstandingDecision(intent="confirm", brief=None, reply=""), {}
+            return UnderstandingDecision(intent="respond", brief=None, reply=""), {}
+
+        async def generate(self, task, data, schema):
+            if task == "plan" and Provider.quota_once:
+                Provider.quota_once = False
+                raise RateLimitError(
+                    "private provider body",
+                    body=None,
+                    response=httpx.Response(
+                        429, request=httpx.Request("POST", "https://api.groq.com")
+                    ),
+                )
+            return await super().generate(task, data, schema)
+
+    app.dependency_overrides[get_provider] = lambda: Provider()
+    client, _ = clients
+    first = events(
+        client.post(
+            "/api/v1/chat/stream",
+            json={"request_id": str(uuid4()), "message": "Observability with a $200 budget"},
+        )
+    )
+    conversation = first[0]["conversation_id"]
+    stopped = events(
+        client.post(
+            "/api/v1/chat/stream",
+            json={
+                "request_id": str(uuid4()),
+                "conversation_id": conversation,
+                "message": "That captures my needs; take the next step",
+            },
+        )
+    )
+    assert stopped[-1]["type"] == "error" and stopped[-1]["code"] == "quota_exceeded"
+    detail = client.get(f"/api/v1/chat/conversations/{conversation}").json()
+    assert detail["last_run_status"] == "failed" and detail["awaiting_reply"] is True
+    assert detail["resumable"] is True  # the thread stopped with steps left to run
+
+    request_id = str(uuid4())
+    url = f"/api/v1/chat/conversations/{conversation}/resume"
+    resumed = events(client.post(url, json={"request_id": request_id}))
+    assert resumed[-1]["type"] == "completed"
+    assert resumed[-1]["intake"]["phase"] == "report_review" and resumed[-1]["report"] is not None
+    after = client.get(f"/api/v1/chat/conversations/{conversation}").json()
+    assert after["resumable"] is False and after["messages"][-1]["role"] == "assistant"
+    assert after["report"]["id"] == resumed[-1]["report"]["id"]
+    assert len(after["intake"]["runs"]) == 1
+
+    # The same request id again returns the same answer instead of running again.
+    again = events(client.post(url, json={"request_id": request_id}))
+
+    def text(items):
+        return "".join(i.get("text", "") for i in items if i["type"] == "delta")
+
+    assert text(again) == text(resumed) and again[-1]["report"] == resumed[-1]["report"]
+
+    with Session(database) as session:
+        runs = session.scalars(select(ChatRun).order_by(ChatRun.created_at)).all()
+        failed = next(item for item in runs if item.status == "failed")
+        resume_run = next(item for item in runs if item.routing.get("resume_of"))
+        assert resume_run.routing["resume_of"] == str(failed.id)
+        assert resume_run.status == "completed" and resume_run.user_input == "(resume)"
+
+
+def test_resume_refuses_when_nothing_is_interrupted_or_the_caller_does_not_own_it(
+    clients, database
+):
+    from fastapi.testclient import TestClient
+
+    client, other = clients
+    first = events(
+        client.post(
+            "/api/v1/chat/stream",
+            json={"request_id": str(uuid4()), "message": "Compare databases"},
+        )
+    )
+    conversation = first[0]["conversation_id"]
+    url = f"/api/v1/chat/conversations/{conversation}/resume"
+    answered = client.post(url, json={"request_id": str(uuid4())})
+    assert answered.status_code == 409 and answered.json()["detail"]["code"] == "nothing_to_resume"
+    assert client.get(f"/api/v1/chat/conversations/{conversation}").json()["resumable"] is False
+    foreign = client.post(url, headers=other, json={"request_id": str(uuid4())})
+    assert foreign.status_code == 404  # not found, and nothing said about its saved state
+    missing = f"/api/v1/chat/conversations/{uuid4()}/resume"
+    assert client.post(missing, json={"request_id": str(uuid4())}).status_code == 404
+    guest = TestClient(app).post(url, json={"request_id": str(uuid4())})
+    assert guest.status_code == 401

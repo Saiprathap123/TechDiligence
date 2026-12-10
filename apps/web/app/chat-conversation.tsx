@@ -30,6 +30,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
   const [intake, setIntake] = useState<Intake | null>(null);
   const [report, setReport] = useState<EvidenceReport | null>(null);
   const [progress, setProgress] = useState<string[]>([]);
+  const [resumable, setResumable] = useState(false);
   const stateToken = useRef<string | null>(null);
   const active = useRef<AbortController | null>(null);
   const currentId = useRef(conversationId);
@@ -47,9 +48,12 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
           completeHistory.current = result.messages;
           setIntake(result.intake ?? null);
           setReport(result.report ?? null);
+          setResumable(Boolean(result.resumable));
           if (["failed", "cancelled", "running"].includes(result.last_run_status)) {
             setStage(`Previous response: ${result.last_run_status}`);
-            setError("The previous response did not finish. You can send a new message or start a new chat.");
+            setError(result.resumable
+              ? "The previous response did not finish. Resume it to continue from where it stopped, or send a new message."
+              : "The previous response did not finish. You can send a new message or start a new chat.");
           }
         }).catch(error => { if (!controller.signal.aborted) setError(error.message); })
         .finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -61,10 +65,34 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
     event.preventDefault();
     if (active.current || !input.trim() || loading) return;
     const text = input.trim();
+    setInput("");
+    await execute(signal => fetch("/api/chat/stream", {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal,
+      body: JSON.stringify({ request_id: crypto.randomUUID(), message: text,
+        ...(signedIn ? { conversation_id: currentId.current } : {
+          history: completeHistory.current, state_token: stateToken.current,
+          // The signed state names the report; the server accepts this copy only if it matches.
+          ...(report && intake?.report_id === report.id ? { report } : {}),
+        }) }),
+    }), text);
+  }
+
+  // Continue an interrupted response from its last saved step. Nothing new is sent.
+  async function resume() {
+    if (active.current || loading || !currentId.current) return;
+    await execute(signal => fetch(`/api/chat/conversations/${currentId.current}/resume`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal,
+      body: JSON.stringify({ request_id: crypto.randomUUID() }),
+    }));
+  }
+
+  // Runs one streamed response. `text` is the message just sent; a resume has none.
+  async function execute(start: (signal: AbortSignal) => Promise<Response>, text?: string) {
     const controller = new AbortController();
     active.current = controller;
     const deadline = setTimeout(() => controller.abort("timeout"), 3_700_000);
     const previous = completeHistory.current;
+    const resuming = text === undefined;
     let answer = "";
     let completed = false;
     let accepted = false;
@@ -72,21 +100,13 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
     let nextToken: string | null = null;
     let nextReport: EvidenceReport | null = null;
     let researchIncomplete = false;
-    setMessages(items => [...items, { role: "user", content: text }]);
-    setInput(""); setPartial(""); setError(""); setBusy(true);
+    if (text !== undefined) setMessages(items => [...items, { role: "user", content: text }]);
+    setPartial(""); setError(""); setBusy(true);
     onRunning(true);
     setStage("Connecting");
     setProgress([]);
     try {
-      const response = await fetch("/api/chat/stream", {
-        method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
-        body: JSON.stringify({ request_id: crypto.randomUUID(), message: text,
-          ...(signedIn ? { conversation_id: currentId.current } : {
-            history: previous, state_token: stateToken.current,
-            // The signed state names the report; the server accepts this copy only if it matches.
-            ...(report && intake?.report_id === report.id ? { report } : {}),
-          }) }),
-      });
+      const response = await start(controller.signal);
       if (!response.ok) {
         const result = await response.json().catch(() => ({}));
         throw new Error(result.detail ?? "Chat could not start. Please try later.");
@@ -105,17 +125,23 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
         }
       });
       if (!completed) throw new Error("Response did not complete");
-      completeHistory.current = [...previous, { role: "user", content: text }, { role: "assistant", content: answer }];
+      completeHistory.current = resuming ? [...previous, { role: "assistant", content: answer }]
+        : [...previous, { role: "user", content: text }, { role: "assistant", content: answer }];
+      setResumable(false);
       setMessages(items => [...items, { role: "assistant", content: answer }]);
       setIntake(nextIntake); stateToken.current = nextToken;
       if (nextReport) setReport(nextReport);
       setPartial(""); setStage(researchIncomplete ? "Research incomplete" : "Response complete");
     } catch (error) {
-      setInput(text);
-      if (!accepted) setMessages(items => items.slice(0, -1));
+      if (text !== undefined) {
+        setInput(text);
+        if (!accepted) setMessages(items => items.slice(0, -1));
+      }
       setStage(controller.signal.aborted ? "Response stopped" : "Response failed");
+      const failure = error instanceof Error ? error.message : "The response was interrupted";
+      if (resuming && failure.includes("no interrupted")) setResumable(false);
       setError(controller.signal.aborted ? "This response is incomplete. You can send another message or start a new chat." :
-        error instanceof Error ? error.message : "The response was interrupted");
+        failure);
     } finally {
       clearTimeout(deadline); active.current = null;
       setBusy(false); onRunning(false);
@@ -151,6 +177,10 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
     </p>}
     {report && intake?.report_id === report.id && <EvidenceComparison report={report} accepted={intake.phase === "completed"} />}
     {error && <p role="alert" aria-label="Chat error" className="error">{error}</p>}
+    {resumable && !busy && <p className="resume-banner">
+      <button type="button" onClick={resume}>Resume where it stopped</button>
+      <span className="help"> Finished research is kept; only the unfinished step runs again.</span>
+    </p>}
     <form className="composer" onSubmit={send}>
       <label htmlFor="message">Message</label>
       <textarea id="message" ref={composer} value={input} onChange={event => setInput(event.target.value)}

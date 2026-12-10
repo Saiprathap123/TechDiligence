@@ -96,6 +96,28 @@ transcript and brief onto the thread instead of the tables. Not tested here: the
 (the new ones included) run only in CI, because this machine has no local database; the
 checkpointer connection path with the real production options (`statement_timeout`) is untested.
 
+### Resuming interrupted runs (2026-12-10)
+
+The checkpointed thread can now be continued by the user.
+- API: `POST /api/v1/chat/conversations/{id}/resume` with a `request_id` streams the same events as
+  a new turn but sends no input (`graph.astream(None, thread)`): the thread continues at its saved
+  step. The conversation detail gains `resumable`, true when the user's message has no reply, the
+  last run did not complete and is not still running (300 s), and the thread has steps left
+  (`state.next`). Ownership is checked before the thread is looked at. A resume is its own run
+  record (`user_input` "(resume)", routing `resume_of` = the interrupted run), adds no message,
+  and is idempotent on `request_id`. The streaming body of `/stream` is now a shared `respond`.
+- UI: a "Resume where it stopped" button on a signed-in conversation that reports `resumable`.
+  The send flow was split so resume reuses all stream handling.
+- What it resumes: failures that propagate (quota or a provider error at the plan step, a killed
+  process, a dropped connection). Failures later in research are absorbed by our error handlers
+  and end in a partial report instead, by design, so there is nothing to resume there.
+- Offline tests (in-memory saver): a crash resumes at the failed node with no research repeated;
+  an ordinary error at the plan step leaves `next = ("research",)` and the resume runs the plan and
+  the writer only. Postgres tests for the endpoint (failed turn, resume, replay, run records,
+  ownership, nothing to resume, guest refused) run only in CI.
+- Not done: pruning old checkpoints; a "stopped by you" run is resumable too, which may want its own
+  wording; `ChatRun.steps` still has a hard cap of 5,000 entries, an artificial limit to review.
+
 ### Follow-up conversation and session state (2026-12-09)
 
 Problem found: once a report existed, every message went through the requirements-understanding

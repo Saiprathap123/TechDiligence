@@ -24,7 +24,7 @@ from vendor_intelligence.agents.chat import (
     chat_graph,
 )
 from vendor_intelligence.api.auth import bearer, current_user
-from vendor_intelligence.domain.chat_contracts import ChatMessage, ChatRequest
+from vendor_intelligence.domain.chat_contracts import ChatMessage, ChatRequest, ResumeRequest
 from vendor_intelligence.domain.followup import trusted_report
 from vendor_intelligence.domain.intake import IntakeState, read_guest_state, sign_guest_state
 from vendor_intelligence.graph.state import ResearchContext, ResearchModel
@@ -33,7 +33,13 @@ from vendor_intelligence.observability.tracing import trace_turn
 from vendor_intelligence.providers.base import ChatProvider
 from vendor_intelligence.providers.config import configured_provider
 from vendor_intelligence.providers.errors import PROVIDER_ERRORS, QUOTA_ERRORS, TIMEOUT_ERRORS
-from vendor_intelligence.storage.chat_store import ChatConflict, ChatLimit, ChatStore, Turn
+from vendor_intelligence.storage.chat_store import (
+    ChatConflict,
+    ChatLimit,
+    ChatStore,
+    NothingToResume,
+    Turn,
+)
 from vendor_intelligence.storage.checkpoints import open_checkpointer, thread_config
 from vendor_intelligence.storage.database import get_engine
 from vendor_intelligence.tools.search import ResearchSources
@@ -116,91 +122,106 @@ def history(
     }
 
 
+async def has_pending_work(engine: Engine, conversation_id: UUID) -> bool:
+    """Whether the conversation's thread stopped with steps still to run. Tables that cannot be
+    read mean there is nothing we can resume, not that the request failed."""
+    try:
+        async with open_checkpointer(engine) as saver:
+            graph = build_chat_graph(saver)
+            state = await graph.aget_state(thread_config(conversation_id))
+        return bool(state.next)
+    except Exception:
+        logger.error(json.dumps({"event": "checkpoint_unreadable"}))
+        return False
+
+
 @router.get("/conversations/{conversation_id}")
-def conversation(
+async def conversation(
     conversation_id: UUID, owner: Annotated[UUID | None, Depends(optional_owner)]
 ) -> dict[str, object]:
-    return ChatStore(get_engine()).conversation(authenticated(owner), conversation_id)
+    user = authenticated(owner)
+    engine = get_engine()
+    data = await run_in_threadpool(ChatStore(engine).conversation, user, conversation_id)
+    # A turn can be continued when the user's message has no reply, nothing is still running, and
+    # the saved thread has steps left. The check reads the checkpoint only when it could matter.
+    data["resumable"] = bool(
+        data["awaiting_reply"]
+        and data["last_run_status"] != "completed"
+        and not data["last_run_active"]
+        and await has_pending_work(engine, conversation_id)
+    )
+    return data
 
 
-@router.post("/stream")
-async def chat(
-    request: ChatRequest,
+@router.post("/conversations/{conversation_id}/resume")
+async def resume(
+    conversation_id: UUID,
+    request: ResumeRequest,
     provider: Annotated[ChatProvider, Depends(get_provider)],
     owner: Annotated[UUID | None, Depends(optional_owner)],
     sources: Annotated[ResearchSources, Depends(get_sources)],
 ) -> StreamingResponse:
+    """Continue an interrupted turn from its last saved step, without repeating finished work."""
+    user = authenticated(owner)
     if not slots.acquire(blocking=False):
         raise HTTPException(429, "Chat capacity is busy; try again shortly")
-    store: ChatStore | None = None
-    engine: Engine | None = None
-    routing: dict[str, str | int] = {
-        "task_type": "requirements_understanding",
-        "selected_provider": provider.provider_name,
-        "selected_model": provider.model,
-        "reason": "Configured model interprets the conversation and current review state",
-        "expected_capability": "structured understanding and conversational intent",
-        "budget_class": "free_quota",
-        "max_output_tokens": "provider_default",
-        "timeout_seconds": LIMITS.timeout_seconds,
-        "prompt_version": PROMPT_VERSION,
-        "policy_version": "chat-routing-v1",
-    }
     try:
-        if owner is not None:
-            engine = get_engine()
-            store = ChatStore(engine)
-            turn = await run_in_threadpool(store.prepare, owner, request, routing)
-        else:
-            if request.conversation_id is not None:
-                raise HTTPException(404, "Conversation not found")
-            messages = [*request.history, ChatMessage(role="user", content=request.message)]
-            try:
-                intake = (
-                    read_guest_state(request.state_token, request.history)
-                    if request.state_token
-                    else None
-                )
-            except ValueError:
-                raise HTTPException(
-                    422,
-                    detail={
-                        "code": "invalid_chat_state",
-                        "message": "Temporary conversation state changed; start a new chat",
-                    },
-                ) from None
-            turn = Turn(
-                uuid4(),
-                None,
-                messages,
-                routing,
-                intake=intake,
-                report=trusted_report(request.report, intake),
+        engine = get_engine()
+        store = ChatStore(engine)
+        routing: dict[str, str | int] = {
+            "task_type": "resume_interrupted_run",
+            "selected_provider": provider.provider_name,
+            "selected_model": provider.model,
+            "reason": "Continue an interrupted turn from its last saved step",
+            "expected_capability": "structured understanding and conversational intent",
+            "budget_class": "free_quota",
+            "max_output_tokens": "provider_default",
+            "timeout_seconds": LIMITS.timeout_seconds,
+            "prompt_version": PROMPT_VERSION,
+            "policy_version": "chat-routing-v1",
+        }
+        # Ownership first: a conversation that is not the caller's is not found, and says nothing
+        # about its saved state.
+        await run_in_threadpool(store.conversation, user, conversation_id)
+        # A request that was already answered is answered again, whatever the thread says now.
+        turn = await run_in_threadpool(
+            store.replayed_resume, user, conversation_id, request.request_id
+        )
+        if turn is None:
+            if not await has_pending_work(engine, conversation_id):
+                raise NothingToResume
+            turn = await run_in_threadpool(
+                store.prepare_resume, user, conversation_id, request.request_id, routing
             )
-    except IntegrityError as error:
-        slots.release()
-        if getattr(error.orig, "sqlstate", None) != "23505":
-            raise
-        raise HTTPException(409, "Request conflicts with an existing or active turn") from None
-    except ChatConflict:
-        slots.release()
-        raise HTTPException(409, "Request conflicts with an existing or active turn") from None
-    except ChatLimit:
+    except NothingToResume:
         slots.release()
         raise HTTPException(
-            429,
+            409,
             detail={
-                "code": "conversation_limit",
-                "message": "Conversation message or context limit reached; start a new chat",
+                "code": "nothing_to_resume",
+                "message": "There is no interrupted run to resume",
             },
         ) from None
-    except ValueError:
+    except (ChatConflict, IntegrityError):
         slots.release()
-        raise HTTPException(422, "Conversation history must come from the server") from None
+        raise HTTPException(409, "Request conflicts with an existing or active turn") from None
     except BaseException:
         slots.release()
         raise
+    return respond(turn, provider, user, sources, store, engine)
 
+
+def respond(
+    turn: Turn,
+    provider: ChatProvider,
+    owner: UUID | None,
+    sources: ResearchSources,
+    store: ChatStore | None,
+    engine: Engine | None,
+) -> StreamingResponse:
+    """Stream one turn of the chat graph. The caller has already taken a slot and prepared the
+    turn; this releases the slot when the response ends. A resumed turn has no new input: the
+    graph carries on from its last saved step."""
     usage: dict[str, int] = {}
     status, error_code = "cancelled", "cancelled"
     started = time.perf_counter()
@@ -291,7 +312,9 @@ async def chat(
                                 "durability": "sync",
                             }
                         events = graph.astream(
-                            {
+                            None
+                            if turn.resume
+                            else {
                                 "messages": turn.messages,
                                 "intake": turn.intake,
                                 "report": turn.report,
@@ -401,3 +424,84 @@ async def chat(
             await cleanup()
 
     return ChatStreamingResponse(stream(), cleanup)
+
+
+@router.post("/stream")
+async def chat(
+    request: ChatRequest,
+    provider: Annotated[ChatProvider, Depends(get_provider)],
+    owner: Annotated[UUID | None, Depends(optional_owner)],
+    sources: Annotated[ResearchSources, Depends(get_sources)],
+) -> StreamingResponse:
+    if not slots.acquire(blocking=False):
+        raise HTTPException(429, "Chat capacity is busy; try again shortly")
+    store: ChatStore | None = None
+    engine: Engine | None = None
+    routing: dict[str, str | int] = {
+        "task_type": "requirements_understanding",
+        "selected_provider": provider.provider_name,
+        "selected_model": provider.model,
+        "reason": "Configured model interprets the conversation and current review state",
+        "expected_capability": "structured understanding and conversational intent",
+        "budget_class": "free_quota",
+        "max_output_tokens": "provider_default",
+        "timeout_seconds": LIMITS.timeout_seconds,
+        "prompt_version": PROMPT_VERSION,
+        "policy_version": "chat-routing-v1",
+    }
+    try:
+        if owner is not None:
+            engine = get_engine()
+            store = ChatStore(engine)
+            turn = await run_in_threadpool(store.prepare, owner, request, routing)
+        else:
+            if request.conversation_id is not None:
+                raise HTTPException(404, "Conversation not found")
+            messages = [*request.history, ChatMessage(role="user", content=request.message)]
+            try:
+                intake = (
+                    read_guest_state(request.state_token, request.history)
+                    if request.state_token
+                    else None
+                )
+            except ValueError:
+                raise HTTPException(
+                    422,
+                    detail={
+                        "code": "invalid_chat_state",
+                        "message": "Temporary conversation state changed; start a new chat",
+                    },
+                ) from None
+            turn = Turn(
+                uuid4(),
+                None,
+                messages,
+                routing,
+                intake=intake,
+                report=trusted_report(request.report, intake),
+            )
+    except IntegrityError as error:
+        slots.release()
+        if getattr(error.orig, "sqlstate", None) != "23505":
+            raise
+        raise HTTPException(409, "Request conflicts with an existing or active turn") from None
+    except ChatConflict:
+        slots.release()
+        raise HTTPException(409, "Request conflicts with an existing or active turn") from None
+    except ChatLimit:
+        slots.release()
+        raise HTTPException(
+            429,
+            detail={
+                "code": "conversation_limit",
+                "message": "Conversation message or context limit reached; start a new chat",
+            },
+        ) from None
+    except ValueError:
+        slots.release()
+        raise HTTPException(422, "Conversation history must come from the server") from None
+    except BaseException:
+        slots.release()
+        raise
+
+    return respond(turn, provider, owner, sources, store, engine)
