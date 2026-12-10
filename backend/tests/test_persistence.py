@@ -18,6 +18,7 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 from vendor_intelligence.api import auth
 from vendor_intelligence.api.auth import TokenVerifier
 from vendor_intelligence.api.main import app
+from vendor_intelligence.storage.checkpoints import library_table_filter
 from vendor_intelligence.storage.database import Base
 
 pytestmark = pytest.mark.postgres
@@ -133,7 +134,10 @@ def test_app_tables_are_closed_to_direct_browser_access(database):
 
 def test_cleanup_metadata_preserves_retired_tables_without_schema_changes(database):
     with database.connect() as connection:
-        assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []
+        context = MigrationContext.configure(
+            connection, opts={"include_object": library_table_filter}
+        )
+        assert compare_metadata(context, Base.metadata) == []
 
 
 def test_existing_project_data_remains_after_chat_activity(database):

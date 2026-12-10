@@ -26,6 +26,7 @@ From `backend/`:
 uv sync --locked
 uv run --env-file ../.env alembic upgrade head
 uv run --env-file ../.env uvicorn vendor_intelligence.api.main:app --host 127.0.0.1 --port 8000
+# On Windows also add: --loop vendor_intelligence.api.loop:new_loop  (graph checkpoints need it)
 ```
 
 In a second terminal, from `apps/web/`:

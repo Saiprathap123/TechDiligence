@@ -4,7 +4,7 @@ import logging
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import nullcontext
+from contextlib import AsyncExitStack, nullcontext
 from typing import Annotated, Any, cast
 from uuid import UUID, uuid4
 
@@ -12,13 +12,20 @@ import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
+from sqlalchemy import Engine
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Receive, Scope, Send
 
-from vendor_intelligence.agents.chat import PROMPT_VERSION, ChatContext, chat_graph
+from vendor_intelligence.agents.chat import (
+    PROMPT_VERSION,
+    ChatContext,
+    build_chat_graph,
+    chat_graph,
+)
 from vendor_intelligence.api.auth import bearer, current_user
 from vendor_intelligence.domain.chat_contracts import ChatMessage, ChatRequest
+from vendor_intelligence.domain.followup import trusted_report
 from vendor_intelligence.domain.intake import IntakeState, read_guest_state, sign_guest_state
 from vendor_intelligence.graph.state import ResearchContext, ResearchModel
 from vendor_intelligence.limits import LIMITS
@@ -27,6 +34,7 @@ from vendor_intelligence.providers.base import ChatProvider
 from vendor_intelligence.providers.config import configured_provider
 from vendor_intelligence.providers.errors import PROVIDER_ERRORS, QUOTA_ERRORS, TIMEOUT_ERRORS
 from vendor_intelligence.storage.chat_store import ChatConflict, ChatLimit, ChatStore, Turn
+from vendor_intelligence.storage.checkpoints import open_checkpointer, thread_config
 from vendor_intelligence.storage.database import get_engine
 from vendor_intelligence.tools.search import ResearchSources
 
@@ -125,6 +133,7 @@ async def chat(
     if not slots.acquire(blocking=False):
         raise HTTPException(429, "Chat capacity is busy; try again shortly")
     store: ChatStore | None = None
+    engine: Engine | None = None
     routing: dict[str, str | int] = {
         "task_type": "requirements_understanding",
         "selected_provider": provider.provider_name,
@@ -139,7 +148,8 @@ async def chat(
     }
     try:
         if owner is not None:
-            store = ChatStore(get_engine())
+            engine = get_engine()
+            store = ChatStore(engine)
             turn = await run_in_threadpool(store.prepare, owner, request, routing)
         else:
             if request.conversation_id is not None:
@@ -165,6 +175,7 @@ async def chat(
                 messages,
                 routing,
                 intake=intake,
+                report=trusted_report(request.report, intake),
             )
     except IntegrityError as error:
         slots.release()
@@ -263,23 +274,47 @@ async def chat(
                     if turn.routing["selected_provider"] != "internal"
                     else nullcontext()
                 ):
-                    async for event in chat_graph.astream(
-                        {"messages": turn.messages, "intake": turn.intake},
-                        context=ChatContext(provider, context),
-                        stream_mode="custom",
-                    ):
-                        if event.get("type") == "intake":
-                            outcome = IntakeState.model_validate(event["state"])
-                            continue
-                        if event.get("type") == "report":
-                            report = event["report"]
-                            continue
-                        if event.get("type") == "delta":
-                            reply += event["text"]
-                        if event.get("type") == "usage":
-                            for key, value in event["usage"].items():
-                                usage[key] = usage.get(key, 0) + value
-                        yield encode_event(event)
+                    async with AsyncExitStack() as stack:
+                        graph = chat_graph
+                        options: dict[str, Any] = {}
+                        if (
+                            engine is not None
+                            and store is not None
+                            and owner is not None
+                            and turn.conversation_id
+                        ):
+                            # Signed-in: save every step under the conversation's thread.
+                            saver = await stack.enter_async_context(open_checkpointer(engine))
+                            graph = build_chat_graph(saver)
+                            options = {
+                                "config": thread_config(turn.conversation_id),
+                                "durability": "sync",
+                            }
+                        events = graph.astream(
+                            {
+                                "messages": turn.messages,
+                                "intake": turn.intake,
+                                "report": turn.report,
+                                # Saved state survives turns, so each turn starts this unset.
+                                "followup": False,
+                            },
+                            context=ChatContext(provider, context),
+                            stream_mode="custom",
+                            **options,
+                        )
+                        async for event in events:
+                            if event.get("type") == "intake":
+                                outcome = IntakeState.model_validate(event["state"])
+                                continue
+                            if event.get("type") == "report":
+                                report = event["report"]
+                                continue
+                            if event.get("type") == "delta":
+                                reply += event["text"]
+                            if event.get("type") == "usage":
+                                for key, value in event["usage"].items():
+                                    usage[key] = usage.get(key, 0) + value
+                            yield encode_event(event)
                 if not reply.strip():
                     raise ValueError("Empty reply")
                 if store is not None and owner is not None:

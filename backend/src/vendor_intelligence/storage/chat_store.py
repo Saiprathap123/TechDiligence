@@ -7,6 +7,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from vendor_intelligence.domain.chat_contracts import ChatMessage, ChatRequest
+from vendor_intelligence.domain.contracts import Report
 from vendor_intelligence.domain.intake import IntakeState
 from vendor_intelligence.storage.chat_models import ChatActivity, ChatRun, Conversation
 
@@ -33,6 +34,7 @@ class Turn:
     replay_usage: dict[str, int] | None = None
     intake: IntakeState | None = None
     replay_report: dict[str, object] | None = None
+    report: Report | None = None
 
 
 class ChatStore:
@@ -40,7 +42,7 @@ class ChatStore:
         self.engine = engine
 
     def prepare(self, owner: UUID, request: ChatRequest, routing: dict[str, str | int]) -> Turn:
-        if request.history or request.state_token:
+        if request.history or request.state_token or request.report is not None:
             raise ValueError("Signed-in history is managed by the server")
         with Session(self.engine, expire_on_commit=False) as session, session.begin():
             existing = session.scalar(
@@ -113,7 +115,10 @@ class ChatStore:
             session.flush()
             session.add(ChatActivity(actor_id=owner, run_id=run.id, event_type="run.started"))
             session.flush()
-            return Turn(run.id, conversation.id, messages, run.routing, intake=intake)
+            report = self._report(session, owner, conversation.id, intake)
+            return Turn(
+                run.id, conversation.id, messages, run.routing, intake=intake, report=report
+            )
 
     def finish(
         self,
@@ -194,6 +199,38 @@ class ChatStore:
                 for row in rows
             ]
 
+    @staticmethod
+    def _report_json(
+        session: Session, owner: UUID, conversation_id: UUID, intake: dict[str, Any] | None
+    ) -> dict[str, object] | None:
+        """The stored report that this conversation's intake state points at, if any."""
+        if not intake or not intake.get("report_id"):
+            return None
+        candidates = session.scalars(
+            select(ChatRun).where(
+                ChatRun.conversation_id == conversation_id,
+                ChatRun.owner_id == owner,
+                ChatRun.status == "completed",
+                ChatRun.report.is_not(None),
+            )
+        )
+        return next(
+            (
+                item.report
+                for item in candidates
+                if item.report and item.report.get("id") == intake["report_id"]
+            ),
+            None,
+        )
+
+    def _report(
+        self, session: Session, owner: UUID, conversation_id: UUID, intake: IntakeState | None
+    ) -> Report | None:
+        if intake is None or intake.report_id is None:
+            return None
+        raw = self._report_json(session, owner, conversation_id, intake.model_dump(mode="json"))
+        return Report.model_validate(raw) if raw else None
+
     def conversation(self, owner: UUID, conversation_id: UUID) -> dict[str, object]:
         with Session(self.engine) as session:
             row = session.scalar(
@@ -209,24 +246,7 @@ class ChatStore:
                 .order_by(ChatRun.created_at.desc(), ChatRun.id.desc())
                 .limit(1)
             )
-            report = None
-            if row.intake and row.intake.get("report_id"):
-                candidates = session.scalars(
-                    select(ChatRun).where(
-                        ChatRun.conversation_id == row.id,
-                        ChatRun.owner_id == owner,
-                        ChatRun.status == "completed",
-                        ChatRun.report.is_not(None),
-                    )
-                )
-                report = next(
-                    (
-                        item.report
-                        for item in candidates
-                        if item.report and item.report.get("id") == row.intake["report_id"]
-                    ),
-                    None,
-                )
+            report = self._report_json(session, owner, row.id, row.intake)
             return {
                 "id": str(row.id),
                 "title": row.title,

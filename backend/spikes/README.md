@@ -44,3 +44,17 @@ key). Findings: a handler can take the runtime context; a hung worker is cut off
 timeout while the others finish; and a handler's update does not follow the node's normal
 edges, so a handler must name its next node with `goto`. Run it with
 `uv run python spikes/langgraph_handler_semantics.py` from `backend/`.
+
+
+## checkpoint_resume.py (2026-12-09)
+
+Offline check that the research graph runs under a LangGraph checkpointer and resumes after a
+crash (no model calls; `uv run python spikes/checkpoint_resume.py` from `backend/`). Result: the
+state serialises, a run killed inside `synthesize` is checkpointed with `next = ('synthesize',)`,
+and resuming on the same thread with a fresh context re-runs only `synthesize` and its check; the
+plan, 10 researcher steps, 2 verifications and the review are not repeated. Notes: the registered
+types need `allowed_msgpack_modules` (the library warns that unregistered types will be blocked in
+a future version); checkpoints hold the researcher workspaces and fetched pages, so size and the
+"full pages are ephemeral" promise need a retention decision; the in-memory caches on the context
+(`workspaces`, `verified`) are not checkpointed, so a resume mid-gap-loop re-verifies and
+researches follow-ups from scratch.

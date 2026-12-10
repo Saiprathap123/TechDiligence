@@ -34,14 +34,13 @@ async def lead(state: ResearchState, runtime: Runtime[ResearchContext]) -> dict[
         Requirement(id=f"r{i + 1}", text=item.understanding, kind=item.kind)
         for i, item in enumerate(researched)
     ]
-    plan = await runtime.context.call(
-        "plan",
-        {
-            "requirements": [item.model_dump() for item in requirements],
-            "buyer_context": context,
-        },
-        ResearchPlan,
-    )
+    plan_input: dict[str, Any] = {
+        "requirements": [item.model_dump() for item in requirements],
+        "buyer_context": context,
+    }
+    if state.get("previous_runs"):
+        plan_input["previous_comparison"] = state["previous_runs"][-1].model_dump(mode="json")
+    plan = await runtime.context.call("plan", plan_input, ResearchPlan)
     # Repair rather than abort: duplicates are dropped, and any requirement whose criterion
     # is missing or not a verbatim part of the approved text keeps its full approved text,
     # so a buyer condition can never be lost.

@@ -24,6 +24,7 @@ from vendor_intelligence.domain.report import (
     keep_supported_points,
     reference,
 )
+from vendor_intelligence.domain.session import changes_since
 from vendor_intelligence.graph.state import ResearchContext, ResearchState, failure_reason, stage
 from vendor_intelligence.limits import LIMITS
 from vendor_intelligence.providers.errors import ModelRefusal
@@ -242,4 +243,7 @@ async def synthesize(state: ResearchState, runtime: Runtime[ResearchContext]) ->
         citations=derive_citations(evidence),
         rationale_segments=segments,
     )
+    previous = state.get("previous_runs") or []
+    if previous:
+        report = report.model_copy(update={"changes": changes_since(previous[-1], report)})
     return {"report": report}

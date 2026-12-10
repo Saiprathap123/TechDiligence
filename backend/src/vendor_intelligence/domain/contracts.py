@@ -223,6 +223,7 @@ class Report(StrictModel):
     sources: list[SourceRef] = Field(default_factory=list)
     citations: list[Citation] = Field(default_factory=list)
     rationale_segments: list[CitedSegment] = Field(default_factory=list)
+    changes: list[str] = Field(default_factory=list)
 
 
 def derived_confidence(

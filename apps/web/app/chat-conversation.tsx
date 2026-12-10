@@ -9,6 +9,16 @@ type Props = {
   onStored: () => void;
 };
 
+// An answer about the report ends with [n] markers; they point at the report's numbered sources.
+function withSources(text: string, count: number) {
+  return text.split(/(\[\d+\])/g).map((part, index) => {
+    const n = /^\[(\d+)\]$/.exec(part)?.[1];
+    return n && +n >= 1 && +n <= count
+      ? <a key={index} href={`#cite-${n}`} className="cite" aria-label={`Source ${n}`}>{part}</a>
+      : part;
+  });
+}
+
 export default function ChatConversation({ signedIn, conversationId, onRunning, onStored }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -71,7 +81,11 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
       const response = await fetch("/api/chat/stream", {
         method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
         body: JSON.stringify({ request_id: crypto.randomUUID(), message: text,
-          ...(signedIn ? { conversation_id: currentId.current } : { history: previous, state_token: stateToken.current }) }),
+          ...(signedIn ? { conversation_id: currentId.current } : {
+            history: previous, state_token: stateToken.current,
+            // The signed state names the report; the server accepts this copy only if it matches.
+            ...(report && intake?.report_id === report.id ? { report } : {}),
+          }) }),
       });
       if (!response.ok) {
         const result = await response.json().catch(() => ({}));
@@ -121,7 +135,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
       {!messages.length && !loading && <p className="empty-chat">For example: “I’m building a RAG application. Compare vector databases for 10 million vectors, with Python support and a $100 monthly budget.”</p>}
       {loading && <p role="status">Loading conversation…</p>}
       {messages.map((message, index) => <article className={`message ${message.role}`} key={index}>
-        <h2>{message.role === "user" ? "You" : "TechDiligence"}</h2><p>{message.content}</p>
+        <h2>{message.role === "user" ? "You" : "TechDiligence"}</h2><p>{message.role === "assistant" ? withSources(message.content, report?.citations?.length ?? 0) : message.content}</p>
       </article>)}
       {partial && <article className="message assistant partial"><h2>TechDiligence · {busy ? "responding" : "incomplete"}</h2><p>{partial}</p></article>}
     </div>

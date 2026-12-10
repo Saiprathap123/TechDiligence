@@ -51,6 +51,113 @@ plain code, because the project rules keep arithmetic and derivations out of the
   still passes. A full run through the app with real search is not done yet.
 - Not done yet: an eval that compares report quality across prompt versions (plan step 6).
 
+### LangGraph checkpointer, threads and thread ids (2026-12-09)
+
+Foundation for interrupts, time travel, resume and the store: every signed-in chat turn now runs
+under a Postgres checkpointer with `thread_id` = the conversation id.
+- Chat graph: `build_chat_graph(checkpointer)`; guests use the same graph with no checkpointer (they
+  are deliberately not stored). Signed-in turns run with `durability="sync"`, so each step is on
+  disk before the next starts. The research graph runs inside the chat graph's `research` node and
+  inherits the checkpointer, so a run killed in the writer resumes there: the spike and the offline
+  tests show only the writer and its check run again (the plan, 10 researcher steps, 2
+  verifications and the review do not).
+- Source of truth: unchanged. The conversation tables hold what the user sees (messages, brief,
+  report) and ownership, request ids and the audit trail, and are passed in every turn; the
+  checkpointer holds execution state (in-flight research, pending tasks, step history). The thread
+  id is only used after `ChatStore.prepare` has shown the caller owns the conversation.
+- Lean state: `Bundle` no longer holds fetched pages. It keeps the 600 characters around each
+  excerpt (`contexts`) and the page urls. The researcher's own tool loop is compiled stateless
+  (`checkpointer=False`): it can run 80 steps with a workspace that grows each step, so a crashed
+  candidate restarts instead of persisting every step and the page text it read. A test confirms a
+  40-paragraph page leaves only the excerpt and its window in saved state.
+- Serializer: an explicit allowlist of our own state classes (`storage/checkpoints.py`), because a
+  checkpoint is read back from the database. The library otherwise warns that unregistered types
+  will be blocked in a future version.
+- Tables: migration 0005 runs the library's own `setup()` and applies the same row-level security
+  and revokes as the chat tables; a CI test checks every `checkpoint*` table, so a table a later
+  library version adds cannot slip through. A new migration is needed if one does appear.
+- LangGraph 1.2.25 quirk (found by CI, not by the first offline tests, which did not use
+  `durability="sync"`): a graph compiled with `checkpointer=False` that runs inside a parent using
+  `durability="sync"` inherits "sync", waits for a checkpoint write it never makes, and raises
+  `AttributeError: ... '_put_checkpoint_fut'`. Our error handler turned that into "research
+  incomplete" for every candidate. The researcher loop now runs with `durability="async"` set
+  explicitly, and a test runs the whole chat graph with `durability="sync"` as the API does.
+- Alembic: the library's tables are excluded from schema comparison and autogenerate
+  (`library_table_filter`), since the library creates and versions them.
+- Per-turn reset: saved state survives turns, so the API sends `followup: False` every turn
+  (otherwise a follow-up would route the next turn to the answer step).
+- Windows: psycopg async cannot use the default Proactor loop. Start the API with
+  `--loop vendor_intelligence.api.loop:new_loop` (README updated); tests set the selector policy.
+
+Not done yet, in order: a resume path (an endpoint or button that continues an interrupted thread:
+the thread is resumable, nothing triggers it); pruning old checkpoints (they grow per turn; the
+docs suggest a cron job); time travel as a dev tool; `interrupt()` before research; moving the
+transcript and brief onto the thread instead of the tables. Not tested here: the Postgres tests
+(the new ones included) run only in CI, because this machine has no local database; the
+checkpointer connection path with the real production options (`statement_timeout`) is untested.
+
+### Follow-up conversation and session state (2026-12-09)
+
+Problem found: once a report existed, every message went through the requirements-understanding
+step, which saw only a verdict overview and was told never to state vendor facts. It could not
+answer "why this vendor?" or "how was $45 computed?" from evidence, and at worst answered from the
+model's memory. That overview (`report_summary`) was also cut at 5,000 characters, a cap I
+introduced on 2026-12-07 with the first chat-to-research commit and missed when the other caps
+were removed; the cut could end mid-JSON.
+
+Built:
+- Grounded answer step (`answer` node in the chat graph, `domain/followup.py`): a message that is
+  a pure question about an existing report (understanding returns respond, no brief) is answered
+  from the verified report alone: claims, excerpts, costs, unknowns, earlier comparisons. The
+  answer names the findings it rests on (validated in code), passes an independent check, gets one
+  redraft with the check's reason (`max_answer_attempts`), and otherwise says it will not guess.
+  `not_covered` says what the report lacks. The model never does arithmetic: what-ifs are refused
+  and pointed to a revised comparison. A correction still revises the brief, and acceptance still
+  accepts. Replies link `[n]` to the report's numbered sources.
+- Where the report comes from: signed-in turns load the stored report for the conversation; a
+  guest's browser sends its copy, accepted only if its hash equals `report_hash` in the signed
+  state (otherwise ignored, with a plain "can't open the report" reply).
+- Session state carries a `RunSummary` per finished run (`domain/session.py`, plain code, one line
+  per cell, nothing cut to a size) instead of the truncated overview. A revised brief now keeps
+  the summaries (a fresh state used to drop them); acceptance marks the last run; the next run's
+  lead sees the previous comparison and keeps its candidates unless the new requirements call for
+  others; the report lists what changed since it (moved, new and gone cells, changed decision).
+
+Live check (Bedrock, Claude Sonnet 5.5, prompts understanding v4 and research v11, a known report):
+grounded and cited answers for "why Alpha over Beta" and "how was $45 computed", an explanation of
+`unknown` with no citations, a refusal to compute a doubled-volume cost, "does Beta support SAML"
+answered as unknown rather than absent, a question about a vendor not in the report declined
+instead of answered from memory, and a new requirement routed to the brief-revision path. The
+requirements-understanding eval still passes 4 of 4 on Groq.
+
+Not built, in order I would do them: researching something new from the chat (a focused researcher
+on the existing workspace for the added vendor or requirement, instead of a full rerun);
+deterministic cost what-ifs (recompute with a changed volume, no model arithmetic); evidence reuse
+across runs; compacting a long conversation. Known limits: the guest token still has a 32,768
+character cap and each run adds about 2 KB, so roughly fifteen runs; guests keep only the current
+report in the browser (earlier runs are summaries only); the signed-in report lookup and the new
+signed-in test need the CI database, and the `[n]` links have no browser test yet.
+
+Check before build for the session state (done after the fact, 2026-12-09; LangGraph docs read:
+persistence, checkpointers, add-memory, stores). The follow-up work used only basic graph features
+(a node, a conditional edge, custom stream events, the runtime context). Session state is hand
+built: `IntakeState` in the conversation's JSONB column, history in `conversation.messages`, and for
+guests a signed token. What LangGraph offers instead, and the decision for each:
+- Checkpointer with `thread_id` (short-term memory; `PostgresSaver` / `AsyncPostgresSaver` from
+  `langgraph-checkpoint-postgres`, `setup()` once, snapshot at every super-step). Adopt for durable
+  research runs and `interrupt()` acceptance (plan step 4), not as a replacement for our session
+  tables yet: those give owner scoping, idempotent request ids, replay and an audit trail, and the
+  docs describe no tenant isolation beyond `thread_id` and store namespaces. Not applicable to guests:
+  they are deliberately not persisted, and the in-memory saver is process-local. Needs its own
+  decision, with pruning of old checkpoints.
+- `RunSummary` stays: it is domain data (verdict per cell, decision, what changed), not a message
+  summary, so no LangGraph feature produces it.
+- Store (`PostgresStore`, cross-thread, namespaced): adopt for the shared evidence cache and a
+  user's standing requirements.
+- Long conversations: the docs offer `trim_messages`, `RemoveMessage` with the `add_messages`
+  reducer, and a summarize node; `SummarizationNode` is not in LangGraph core, it comes from the
+  separate `langmem` package. Adopt (langmem) when conversation compaction is built.
+
 ### Citations and downloads (2026-12-09)
 
 Check before build (Claude docs, read 2026-12-09):

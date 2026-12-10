@@ -1140,12 +1140,13 @@ def test_gaps_exclude_the_computed_budget_requirement_and_candidates_without_sou
     )
     with_pages = Bundle(
         Candidate(id="a", name="A", vendor="A", query="q"),
-        {"p1": Page("https://a.example/x", "text", "a" * 64, "official_documentation")},
+        ["https://a.example/x"],
+        {},
         [],
         [],
         [],
     )
-    without_pages = Bundle(Candidate(id="b", name="B", vendor="B", query="q"), {}, [], [], [])
+    without_pages = Bundle(Candidate(id="b", name="B", vendor="B", query="q"), [], {}, [], [], [])
     findings = [
         finding("a", "r1"),
         finding("a", "r2"),
@@ -1160,9 +1161,9 @@ def test_a_follow_up_replaces_a_candidates_bundle_instead_of_adding_a_second_one
     from vendor_intelligence.graph.state import Bundle, merge_bundles
 
     candidate = Candidate(id="a", name="A", vendor="A", query="q")
-    first = Bundle(candidate, {}, [], [], ["old"])
-    second = Bundle(candidate, {}, [], [], ["new"])
-    other = Bundle(Candidate(id="b", name="B", vendor="B", query="q"), {}, [], [], [])
+    first = Bundle(candidate, [], {}, [], [], ["old"])
+    second = Bundle(candidate, [], {}, [], [], ["new"])
+    other = Bundle(Candidate(id="b", name="B", vendor="B", query="q"), [], {}, [], [], [])
     merged = merge_bundles([first, other], [second])
     assert [(b.candidate.id, b.limitations) for b in merged] == [("a", ["new"]), ("b", [])]
 

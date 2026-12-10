@@ -594,10 +594,14 @@ def agent_config() -> dict[str, Any]:
 
 
 def build_researcher_graph(context_schema: type) -> Any:
+    """The tool loop of one researcher. Compiled stateless (`checkpointer=False`): it can run
+    80 steps and its workspace grows with every one, so saving each step would write a lot of
+    bytes and keep fetched page text. A finished candidate is saved by the graph that runs it;
+    a candidate that was mid-loop when the process died starts again."""
     builder = StateGraph(AgentState, context_schema=context_schema)
     builder.add_node("reason", reason)
     builder.add_node("act", act)
     builder.add_edge(START, "reason")
     builder.add_conditional_edges("reason", after_reason, ["act", "reason", END])
     builder.add_conditional_edges("act", after_act, ["reason", END])
-    return builder.compile()
+    return builder.compile(checkpointer=False)

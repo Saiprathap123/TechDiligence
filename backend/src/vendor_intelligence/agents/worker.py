@@ -19,7 +19,13 @@ from vendor_intelligence.domain.contracts import (
 from vendor_intelligence.domain.pricing import (
     monthly_quantities,
 )
-from vendor_intelligence.graph.state import Bundle, ResearchContext, ResearchState, stage
+from vendor_intelligence.graph.state import (
+    Bundle,
+    ResearchContext,
+    ResearchState,
+    excerpt_context,
+    stage,
+)
 
 researcher_graph = build_researcher_graph(ResearchContext)
 
@@ -60,6 +66,10 @@ async def researcher(state: ResearchState, runtime: Runtime[ResearchContext]) ->
         agent_config(),
         context=runtime.context,
         stream_mode="custom",
+        # This graph is stateless. Inheriting the parent's "sync" durability makes LangGraph wait
+        # for a checkpoint write that a stateless graph never makes (1.2.25 raises an
+        # AttributeError), so say explicitly that nothing is saved here.
+        durability="async",
     ):
         writer(event)
     return {"bundles": [finish_bundle(candidate, workspace, runtime.context)]}
@@ -131,9 +141,16 @@ def assemble_bundle(candidate: Candidate, workspace: Workspace) -> Bundle:
         for requirement_id, record in workspace.ledger.items()
     ]
     plans = [(plan, cite(plan.passage_ids)) for plan in workspace.plans.values()]
+    pages = {page.url: page for page in store.pages.values()}
+    contexts = {
+        item.id: excerpt_context(pages[item.source_url], item)
+        for item in evidence
+        if item.source_url in pages
+    }
     return Bundle(
         candidate,
-        store.pages,
+        list(pages),
+        contexts,
         evidence,
         findings,
         workspace.limitations,
