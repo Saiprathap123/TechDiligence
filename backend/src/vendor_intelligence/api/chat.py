@@ -35,7 +35,6 @@ from vendor_intelligence.providers.config import configured_provider
 from vendor_intelligence.providers.errors import PROVIDER_ERRORS, QUOTA_ERRORS, TIMEOUT_ERRORS
 from vendor_intelligence.storage.chat_store import (
     ChatConflict,
-    ChatLimit,
     ChatStore,
     NothingToResume,
     Turn,
@@ -488,15 +487,6 @@ async def chat(
     except ChatConflict:
         slots.release()
         raise HTTPException(409, "Request conflicts with an existing or active turn") from None
-    except ChatLimit:
-        slots.release()
-        raise HTTPException(
-            429,
-            detail={
-                "code": "conversation_limit",
-                "message": "Conversation message or context limit reached; start a new chat",
-            },
-        ) from None
     except ValueError:
         slots.release()
         raise HTTPException(422, "Conversation history must come from the server") from None

@@ -116,7 +116,8 @@ The checkpointed thread can now be continued by the user.
   the writer only. Postgres tests for the endpoint (failed turn, resume, replay, run records,
   ownership, nothing to resume, guest refused) run only in CI.
 - Not done: pruning old checkpoints; a "stopped by you" run is resumable too, which may want its own
-  wording; `ChatRun.steps` still has a hard cap of 5,000 entries, an artificial limit to review.
+  wording. The old hard cap of 5,000 recorded steps per run is removed (2026-12-10); run length is
+  bounded by the step budgets and loop limits, not by how many routing records are kept.
 
 ### Follow-up conversation and session state (2026-12-09)
 
