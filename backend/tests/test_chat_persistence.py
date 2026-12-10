@@ -741,3 +741,25 @@ def test_a_runs_cost_is_stored_and_matches_the_cost_of_its_calls(clients, databa
         # the understanding call is billed too, so the run total is at least the research calls
         assert research.usage["cost_micro_usd"] >= round(per_call * 1_000_000) - 1
         assert research.usage["cost_micro_usd"] == round(second[-1]["cost_usd"] * 1_000_000)
+
+
+def test_a_run_can_record_more_than_five_thousand_steps(clients, database):
+    from sqlalchemy import update
+    from test_persistence import OWNER
+
+    from vendor_intelligence.domain.chat_contracts import ChatRequest
+    from vendor_intelligence.storage.chat_models import ChatRun
+    from vendor_intelligence.storage.chat_store import ChatStore
+
+    store = ChatStore(database)
+    turn = store.prepare(OWNER, ChatRequest(request_id=uuid4(), message="A long run"), {})
+    with Session(database) as session, session.begin():
+        session.execute(
+            update(ChatRun)
+            .where(ChatRun.id == turn.run_id)
+            .values(steps=[{"call": index} for index in range(5000)])
+        )
+    store.record_step(OWNER, turn.run_id, {"call": 5000})
+    store.record_step(OWNER, turn.run_id, {"call": 5001})
+    with Session(database) as session:
+        assert len(session.get(ChatRun, turn.run_id).steps) == 5002
