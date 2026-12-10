@@ -116,9 +116,15 @@ vendor/evidence MCP server comes later. Servers accept only tokens issued for
 themselves and never forward client tokens upstream.
 
 ## Observability
-Langfuse for signed-in traces (metadata and usage, no raw evidence or secrets);
-OpenTelemetry is the target instrumentation. LangGraph's own docs cover LangSmith only,
-so verify the Langfuse path before relying on it.
+Langfuse traces every chat turn: structure, timings, token usage and cost by default.
+Input and output text (what was said, what a model was given and returned, what a tool returned)
+is sent only when `LANGFUSE_CAPTURE_CONTENT` is on, which is the owner's choice for development;
+it always passes through the secret masker (`observability/redaction.py`), so secrets never reach a
+trace. Guests are not exported unless `LANGFUSE_TRACE_GUESTS` is on, and then without a user id.
+Cost is computed from our own price table (`observability/pricing.py`, extendable with
+`MODEL_PRICES_JSON`) and sent explicitly; an unpriced model has no cost, never a guessed one.
+OpenTelemetry is the target instrumentation. Langfuse's read API for checking a trace is
+`GET /api/public/v2/observations` (the v3 endpoints were removed from Cloud).
 
 ## Evals
 - Check deterministic things first: excerpts exist, citations resolve, every

@@ -382,10 +382,7 @@ async def run_tool(
             results.append(
                 {
                     "query": query,
-                    "urls": [
-                        {"url": url, "loaded_as": store.by_url.get(url)}
-                        for url in urls
-                    ],
+                    "urls": [{"url": url, "loaded_as": store.by_url.get(url)} for url in urls],
                 }
             )
         count = sum(len(r.get("urls", [])) for r in results)
@@ -480,8 +477,10 @@ async def run_tool(
             )
         except ValidationError:
             return (
-                {"error": "Invalid finding: claim 1-350 characters, verdict one of "
-                 f"{list(VERDICTS)}, at most 4 passages."},
+                {
+                    "error": "Invalid finding: claim 1-350 characters, verdict one of "
+                    f"{list(VERDICTS)}, at most 4 passages."
+                },
                 f"record_finding {rid} rejected",
             )
         pages_cited = {pid.split(":")[0] for pid in passage_ids}
@@ -554,8 +553,12 @@ async def act(state: AgentState, runtime: Runtime[Any]) -> dict[str, Any]:
                     update["status"] = "finished"
             else:
                 try:
-                    with trace_step(runtime.context.owner, f"tool.{name}", "", kind="tool"):
+                    with trace_step(
+                        runtime.context.owner, f"tool.{name}", "", kind="tool"
+                    ) as trace:
+                        trace.input = args
                         result, note = await run_tool(name, args, state, runtime)
+                        trace.output = result
                 except Exception as error:  # a tool bug must not kill the agent's run
                     result, note = {"error": safe_reason(error)}, f"{name} failed"
         current = name + json.dumps(args, sort_keys=True)

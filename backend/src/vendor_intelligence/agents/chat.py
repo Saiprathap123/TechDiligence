@@ -165,17 +165,33 @@ class ChatContext:
 
 
 async def interpret(state: ChatState, runtime: Runtime[ChatContext]) -> dict[str, object]:
+    from vendor_intelligence.observability.pricing import cost_of
     from vendor_intelligence.observability.tracing import trace_step
 
     writer = get_stream_writer()
     writer({"type": "stage", "message": "Understanding your request"})
     owner = runtime.context.research.owner if runtime.context.research else None
-    with trace_step(owner, "understand", runtime.context.provider.model) as trace_usage:
+    model = runtime.context.provider.model
+    with trace_step(owner, "understand", model) as trace:
+        trace.input = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": {
+                    "current_brief": state["intake"].model_dump(mode="json")
+                    if state["intake"]
+                    else None,
+                    "messages": [item.model_dump() for item in state["messages"]],
+                },
+            },
+        ]
         decision, usage = await runtime.context.provider.understand(
             state["messages"], state["intake"]
         )
-        trace_usage.update(usage)
-    writer({"type": "usage", "usage": usage})
+        trace.update(usage)
+        trace.cost = cost_of(model, usage)
+        trace.output = decision.model_dump(mode="json")
+    writer({"type": "usage", "usage": usage, "cost_usd": trace.cost.total if trace.cost else None})
     intake = state["intake"]
     if (
         intake is not None

@@ -14,16 +14,15 @@ bearer = HTTPBearer(auto_error=False)
 
 
 class TokenVerifier:
-    def __init__(
-        self, issuer: str, audience: str, resolve_key: Callable[[str], jwt.PyJWK]
-    ) -> None:
+    def __init__(self, issuer: str, audience: str, resolve_key: Callable[[str], jwt.PyJWK]) -> None:
         self.issuer = issuer
         self.audience = audience
         self.resolve_key = resolve_key
 
     def verify(self, token: str) -> UUID:
         if len(token) > 8192 or jwt.get_unverified_header(token).get("alg") not in {
-            "RS256", "ES256"
+            "RS256",
+            "ES256",
         }:
             raise jwt.InvalidTokenError("Unsupported token")
         claims = jwt.decode(
@@ -45,8 +44,13 @@ def get_verifier() -> TokenVerifier:
     audience = os.environ.get("AUTH_AUDIENCE", "authenticated")
     parsed = urlsplit(issuer)
     if (
-        parsed.scheme != "https" or not parsed.hostname or parsed.query or parsed.fragment
-        or parsed.username or parsed.password or not audience
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.query
+        or parsed.fragment
+        or parsed.username
+        or parsed.password
+        or not audience
     ):
         raise HTTPException(status_code=503, detail="Authentication is not configured")
     client = jwt.PyJWKClient(f"{issuer}/.well-known/jwks.json", timeout=5, lifespan=300)
