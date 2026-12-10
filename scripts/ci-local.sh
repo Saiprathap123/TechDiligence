@@ -5,8 +5,9 @@
 #   scripts/ci-local.sh           everything, including the browser suite (about 5 minutes)
 #   scripts/ci-local.sh --fast    skip the browser suite
 #
-# Needs Docker running. It uses its own throwaway Postgres (container techdiligence-test-local on
-# port 55432, password kept in .git/ci-local-password), never your development database.
+# Needs Docker running. It uses its own throwaway Postgres (container techdiligence-test-local on the
+# first free port of 55432, 15432, 25432..., password kept in .git/ci-local-password), never your
+# development database.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -31,17 +32,28 @@ if ! docker info >/dev/null 2>&1; then
 fi
 
 NAME=techdiligence-test-local
-PORT=55432
 PWFILE=.git/ci-local-password
 [ -f "$PWFILE" ] || { python -c "import secrets; print(secrets.token_urlsafe(24))" > "$PWFILE"; docker rm -f "$NAME" >/dev/null 2>&1 || true; }
 PW=$(cat "$PWFILE")
 psql_in() { PGPASSWORD="$PW" docker exec --env PGPASSWORD "$NAME" psql -h 127.0.0.1 -p 5432 -U postgres -v ON_ERROR_STOP=1 -qtA "$@"; }
 
 step "test database"
-if ! docker ps --format '{{.Names}}' | grep -qx "$NAME"; then
+if docker ps --format '{{.Names}}' | grep -qx "$NAME"; then
+  PORT=$(docker port "$NAME" 5432/tcp | head -1 | sed 's/.*://')
+else
   docker rm -f "$NAME" >/dev/null 2>&1 || true
-  docker run --detach --name "$NAME" --env POSTGRES_PASSWORD="$PW" --env POSTGRES_DB=techdiligence_test \
-    --publish "127.0.0.1:$PORT:5432" postgres:17-alpine >/dev/null
+  PORT=""
+  # Windows reserves ranges of ports for itself and they change after a restart, so a fixed port
+  # can stop binding. Take the first of these that does.
+  for candidate in 55432 15432 25432 35432 45432; do
+    if docker run --detach --name "$NAME" --env POSTGRES_PASSWORD="$PW" --env POSTGRES_DB=techdiligence_test \
+        --publish "127.0.0.1:$candidate:5432" postgres:17-alpine >/dev/null 2>&1; then
+      PORT=$candidate
+      break
+    fi
+    docker rm -f "$NAME" >/dev/null 2>&1 || true
+  done
+  [ -n "$PORT" ] || { echo "Could not bind any of the test database ports."; exit 3; }
 fi
 for _ in $(seq 1 60); do
   psql_in -d techdiligence_test -c "SELECT 1" >/dev/null 2>&1 && break
