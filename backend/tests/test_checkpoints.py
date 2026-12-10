@@ -239,3 +239,40 @@ def test_research_under_synchronous_durability_still_finds_and_verifies_evidence
     ]
     assert sum(e.get("message", "").startswith("Verifier:") for e in events) == 2
     assert not any("research incomplete" in item for item in report["limitations"])
+
+
+def test_a_run_that_fails_with_an_ordinary_error_is_resumable_once_the_cause_is_gone():
+    import httpx
+    from groq import RateLimitError
+
+    class QuotaOnce(Provider):
+        async def generate(self, task, data, schema):
+            if task == "plan" and not getattr(self, "spent", False):
+                self.spent = True
+                raise RateLimitError(
+                    "quota",
+                    body=None,
+                    response=httpx.Response(
+                        429, request=httpx.Request("POST", "https://api.groq.com")
+                    ),
+                )
+            return await super().generate(task, data, schema)
+
+    async def scenario():
+        graph = build_chat_graph(saver())
+        config = thread_config(uuid4())
+        failing = QuotaOnce()
+        try:
+            await run(graph, first_turn(), config, context(failing))
+        except RateLimitError:
+            pass
+        stopped = await graph.aget_state(config)
+        recovered = Provider()
+        events = await run(graph, None, config, context(recovered))
+        return stopped, recovered.calls, events, await graph.aget_state(config)
+
+    stopped, calls, events, final = asyncio.run(scenario())
+    assert stopped.next == ("research",)  # the thread says what is left to do
+    assert calls["plan"] == 1 and calls["synthesize"] == 1 and "understand" not in calls
+    assert final.next == () and final.values["intake"].phase == "report_review"
+    assert any(e.get("type") == "report" for e in events)

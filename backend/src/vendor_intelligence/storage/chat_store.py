@@ -35,6 +35,14 @@ class Turn:
     intake: IntakeState | None = None
     replay_report: dict[str, object] | None = None
     report: Report | None = None
+    resume: bool = False
+
+
+RESUME_INPUT = "(resume)"
+
+
+class NothingToResume(Exception):
+    """The conversation has no unanswered turn to continue."""
 
 
 class ChatStore:
@@ -118,6 +126,96 @@ class ChatStore:
             report = self._report(session, owner, conversation.id, intake)
             return Turn(
                 run.id, conversation.id, messages, run.routing, intake=intake, report=report
+            )
+
+    def prepare_resume(
+        self,
+        owner: UUID,
+        conversation_id: UUID,
+        request_id: UUID,
+        routing: dict[str, str | int],
+    ) -> Turn:
+        """A run that continues the conversation's last unanswered turn. It adds no message: the
+        user's message is already stored, and the saved graph state carries the rest."""
+        with Session(self.engine, expire_on_commit=False) as session, session.begin():
+            existing = session.scalar(
+                select(ChatRun).where(ChatRun.owner_id == owner, ChatRun.request_id == request_id)
+            )
+            if existing:
+                if (
+                    existing.conversation_id != conversation_id
+                    or existing.user_input != RESUME_INPUT
+                    or existing.status != "completed"
+                ):
+                    raise ChatConflict
+                return Turn(
+                    existing.id,
+                    existing.conversation_id,
+                    [],
+                    existing.routing,
+                    existing.reply,
+                    existing.usage,
+                    intake=IntakeState.model_validate(existing.response_state)
+                    if existing.response_state
+                    else None,
+                    replay_report=existing.report,
+                )
+            conversation = session.scalar(
+                select(Conversation)
+                .where(Conversation.id == conversation_id, Conversation.owner_id == owner)
+                .with_for_update()
+            )
+            if conversation is None:
+                raise ConversationNotFound
+            active = session.scalar(
+                select(ChatRun).where(
+                    ChatRun.conversation_id == conversation.id, ChatRun.status == "running"
+                )
+            )
+            if active:
+                if active.created_at > datetime.now(UTC) - timedelta(seconds=300):
+                    raise ChatConflict
+                active.status = "failed"
+                active.error_code = "interrupted"
+                session.add(ChatActivity(actor_id=owner, run_id=active.id, event_type="run.failed"))
+                session.flush()
+            last = session.scalar(
+                select(ChatRun)
+                .where(ChatRun.conversation_id == conversation.id)
+                .order_by(ChatRun.created_at.desc(), ChatRun.id.desc())
+                .limit(1)
+            )
+            messages = [ChatMessage.model_validate(item) for item in conversation.messages]
+            if (
+                last is None
+                or last.status == "completed"
+                or not messages
+                or messages[-1].role != "user"
+            ):
+                raise NothingToResume
+            intake = (
+                IntakeState.model_validate(conversation.intake) if conversation.intake else None
+            )
+            run = ChatRun(
+                owner_id=owner,
+                request_id=request_id,
+                conversation_id=conversation.id,
+                user_input=RESUME_INPUT,
+                routing={**routing, "resume_of": str(last.id)},
+            )
+            session.add(run)
+            session.flush()
+            session.add(ChatActivity(actor_id=owner, run_id=run.id, event_type="run.started"))
+            session.flush()
+            report = self._report(session, owner, conversation.id, intake)
+            return Turn(
+                run.id,
+                conversation.id,
+                messages,
+                run.routing,
+                intake=intake,
+                report=report,
+                resume=True,
             )
 
     def finish(
@@ -240,11 +338,17 @@ class ChatStore:
             )
             if row is None:
                 raise ConversationNotFound
-            last_status = session.scalar(
-                select(ChatRun.status)
+            last_run = session.execute(
+                select(ChatRun.status, ChatRun.created_at)
                 .where(ChatRun.conversation_id == row.id)
                 .order_by(ChatRun.created_at.desc(), ChatRun.id.desc())
                 .limit(1)
+            ).first()
+            last_status = last_run.status if last_run else None
+            still_running = bool(
+                last_run
+                and last_run.status == "running"
+                and last_run.created_at > datetime.now(UTC) - timedelta(seconds=300)
             )
             report = self._report_json(session, owner, row.id, row.intake)
             return {
@@ -252,6 +356,8 @@ class ChatStore:
                 "title": row.title,
                 "messages": row.messages,
                 "last_run_status": last_status,
+                "last_run_active": still_running,
+                "awaiting_reply": bool(row.messages and row.messages[-1]["role"] == "user"),
                 "intake": row.intake,
                 "report": report,
             }

@@ -10,8 +10,11 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
     const stream = request.method === "POST" && path.join("/") === "stream";
     const list = request.method === "GET" && path.join("/") === "conversations";
     const detail = request.method === "GET" && path.length === 2 && path[0] === "conversations" && uuid.test(path[1]);
-    if (!stream && !list && !detail) return json({ detail: "Not found" }, headers, 404);
-    if (stream && !sameOrigin(request)) return json({ detail: "Origin rejected" }, headers, 403);
+    const resume = request.method === "POST" && path.length === 3 && path[0] === "conversations" &&
+      uuid.test(path[1]) && path[2] === "resume";
+    if (!stream && !list && !detail && !resume) return json({ detail: "Not found" }, headers, 404);
+    const streaming = stream || resume;
+    if (streaming && !sameOrigin(request)) return json({ detail: "Origin rejected" }, headers, 403);
     const query = new URL(request.url).searchParams;
     for (const [key, value] of query) {
       if (!list || !["limit", "offset"].includes(key) || query.getAll(key).length !== 1 ||
@@ -20,7 +23,7 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
       }
     }
     let body: string | undefined;
-    if (stream) {
+    if (streaming) {
       if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") {
         return json({ detail: "JSON required" }, headers, 415);
       }
@@ -56,7 +59,7 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
         upstreamHeaders.set("Authorization", `Bearer ${session.access_token}`);
       }
     }
-    if (!stream && !upstreamHeaders.has("Authorization")) {
+    if (!stream && !upstreamHeaders.has("Authorization")) {  // everything but a guest chat needs sign-in
       return json({ detail: "Sign in to access conversation history" }, headers, 401);
     }
     const target = new URL(`/api/v1/chat/${path.join("/")}`, process.env.INTERNAL_API_ORIGIN ?? "http://127.0.0.1:8000");
@@ -72,12 +75,13 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
       const message = failure.detail?.code === "invalid_chat_state" ? "This temporary conversation state expired or changed. Your last message is still in the input. Start a new chat to continue." :
         conversationLimit ? "This conversation reached its message or context limit. Your last message is still in the input. Start a new chat to continue." :
         status === 429 ? "Chat is busy. Please try again shortly." :
+        failure.detail?.code === "nothing_to_resume" ? "There is no interrupted response to resume." :
         status === 409 ? "This turn is already running or was interrupted. Start a new turn." :
         status === 422 ? "The message or conversation exceeds the supported limits. Your last message is still in the input. Shorten it or start a new chat." :
         status === 401 ? "Your account could not be verified. Please sign in again." : "Chat is unavailable. Please try later.";
       return json({ detail: message }, headers, status);
     }
-    if (!stream) return json(await upstream.json(), headers);
+    if (!streaming) return json(await upstream.json(), headers);
     headers.set("Content-Type", "text/event-stream; charset=utf-8");
     headers.set("X-Accel-Buffering", "no");
     return new Response(upstream.body, { headers });

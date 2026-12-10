@@ -72,3 +72,5 @@ summary { cursor: pointer; padding: .5rem 0; }
 .citations { padding-left: 1.25rem; }
 .citations li { margin-bottom: .75rem; }
 .citations blockquote { margin: .35rem 0 0; padding-left: .75rem; border-left: 2px solid var(--line); }
+
+.resume-banner { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0; }
