@@ -233,7 +233,9 @@ def test_research_under_synchronous_durability_still_finds_and_verifies_evidence
         return [e for e in events if e.get("type") == "report"][0]["report"], events
 
     report, events = asyncio.run(scenario())
-    assert [(f["vendor_id"], f["verdict"]) for f in report["findings"]] == [
+    assert [
+        (f["vendor_id"], f["verdict"]) for f in report["findings"] if f["requirement_id"] != "cost"
+    ] == [
         ("v1", "met"),
         ("v2", "unknown"),
     ]

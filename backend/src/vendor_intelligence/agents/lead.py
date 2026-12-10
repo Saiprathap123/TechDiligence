@@ -23,6 +23,12 @@ from vendor_intelligence.domain.questions import normalise
 from vendor_intelligence.graph.gaps import find_gaps
 from vendor_intelligence.graph.state import ResearchContext, ResearchState, stage
 
+COST_REQUIREMENT = Requirement(
+    id="cost",
+    kind="preference",
+    text="Published pricing for the plans that could serve the buyer, priced at their usage",
+)
+
 
 def candidate_from_name(name: str, taken: set[str]) -> Candidate:
     base = re.sub(r"[^a-z0-9]+", "-", name.casefold()).strip("-")[:30] or "candidate"
@@ -133,13 +139,32 @@ async def lead(state: ResearchState, runtime: Runtime[ResearchContext]) -> dict[
             else original
         )
     scenario = await extract_scenario(runtime, requirements, context)
-    return {"requirements": scoped, "plan": plan, "context": context, "scenario": scenario}
+    # The buyer's own spending limit is the cost requirement when they gave one. Otherwise price is
+    # still researched and computed for their usage: every vendor decision has a cost.
+    computed = (
+        scenario.budget_requirement_id
+        if scenario and scenario.budget_cap_usd_per_month is not None
+        else None
+    )
+    if computed is None:
+        scoped = [*scoped, COST_REQUIREMENT]
+        computed = COST_REQUIREMENT.id
+    return {
+        "requirements": scoped,
+        "plan": plan,
+        "context": context,
+        "scenario": scenario,
+        "computed_requirement_id": computed,
+    }
 
 
 async def review(state: ResearchState, runtime: Runtime[ResearchContext]) -> dict[str, Any]:
     """The lead agent decides which unresolved requirements deserve another, different look."""
     gaps = find_gaps(
-        state["findings"], state["requirements"], state["bundles"], state.get("scenario")
+        state["findings"],
+        state["requirements"],
+        state["bundles"],
+        state.get("computed_requirement_id"),
     )
     stage(f"Lead agent: {len(gaps)} requirement(s) unresolved; deciding on follow-up research")
     requirement = {item.id: item for item in state["requirements"]}

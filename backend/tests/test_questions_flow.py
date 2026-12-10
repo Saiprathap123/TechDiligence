@@ -160,16 +160,18 @@ def test_a_run_pauses_on_the_candidates_it_chose_and_carries_on_from_the_answer(
 
     # The run stops with a question instead of finishing, and says so.
     asked = next(item for item in paused if item["type"] == "question")["questions"]
-    assert [item["id"] for item in asked] == ["plan"] and asked[0]["multiple"] is True
+    assert [item["id"] for item in asked] == ["plan", "usage"] and asked[0]["multiple"] is True
+    assert asked[1]["kind"] == "cost" and asked[1]["options"] == []
     assert [item["label"] for item in asked[0]["options"]] == ["v1", "v2"]
     assert paused[-1]["type"] == "completed" and paused[-1]["awaiting_input"] is True
     assert paused[-1]["report"] is None and not model.tasks  # nothing was researched yet
 
     waiting = detail(client, conversation)
-    assert [item["id"] for item in waiting["pending_questions"]] == ["plan"]
+    assert [item["id"] for item in waiting["pending_questions"]] == ["plan", "usage"]
     assert waiting["resumable"] is False  # this is a question, not a crashed run
     assert waiting["messages"][-1]["role"] == "assistant"
-    assert "Before I continue: I chose these candidates" in waiting["messages"][-1]["content"]
+    assert "I chose these candidates to compare" in waiting["messages"][-1]["content"]
+    assert "What usage should I price?" in waiting["messages"][-1]["content"]
     assert waiting["intake"]["phase"] == "research_ready"
 
     # Answers must be for what was asked; nothing is run for a bad one.
@@ -205,7 +207,7 @@ def test_a_run_pauses_on_the_candidates_it_chose_and_carries_on_from_the_answer(
     assert after["pending_questions"] == [] and after["resumable"] is False
     roles = [item["role"] for item in after["messages"]]
     assert roles == ["user", "assistant", "user", "assistant", "user", "assistant"]
-    assert after["messages"][-2]["content"] == "Candidates: v1; v2; Acme Cloud"
+    assert after["messages"][-2]["content"] == "Candidates: v1; v2; Acme Cloud\nUsage: skipped"
     assert after["intake"]["phase"] == "report_review"
     assert len(after["intake"]["runs"]) == 1
 
@@ -232,7 +234,10 @@ def test_skipping_the_question_researches_the_candidates_as_planned(clients):
     done = events(answer(client, conversation, {"plan": {"skipped": True}}))
     assert [item["name"] for item in done[-1]["report"]["candidates"]] == ["v1", "v2"]
     assert len(model.tasks) == 2
-    assert detail(client, conversation)["messages"][-2]["content"] == "Candidates: skipped"
+    assert (
+        detail(client, conversation)["messages"][-2]["content"]
+        == "Candidates: skipped\nUsage: skipped"
+    )
 
 
 def test_the_buyer_must_keep_at_least_two_candidates(clients):
@@ -389,3 +394,63 @@ def test_after_a_restart_the_asked_candidate_is_researched_again_not_replaced_by
     report = done[-1]["report"]
     assert {item["vendor_id"] for item in report["findings"]} == {"v1", "v2"}
     assert [item["requirement_id"] for item in report["findings"] if item["vendor_id"] == "v1"]
+
+
+def test_the_buyer_is_asked_for_usage_and_the_answer_prices_every_plan(clients):
+    from vendor_intelligence.domain.pricing import Factor, Quantity, UsageScenario
+
+    class Priced(Model):
+        def plans_for(self, vendor_id, requirements):
+            return [
+                {
+                    "name": "Pro",
+                    "base_price_usd": 25,
+                    "included_units": 1000,
+                    "driver": "users",
+                    "overage_usd": 2,
+                    "overage_per_units": 1000,
+                    "passage_ids": ["p1:0"],
+                }
+            ]
+
+        async def generate(self, task, data, schema):
+            if task == "extract_usage":
+                said = " ".join(data["buyer_context"])
+                found = [
+                    Quantity(
+                        name="users",
+                        description="Users",
+                        factors=[Factor(value=2000, per="none", quote="2000 users")],
+                    )
+                ] * ("2000 users" in said)
+                value = UsageScenario(
+                    quantities=found,
+                    seats=None,
+                    budget_cap_usd_per_month=None,
+                    budget_requirement_id=None,
+                )
+                return value, {}
+            return await super().generate(task, data, schema)
+
+    client, _ = clients
+    model = Priced()
+    conversation = start(client, model)
+    paused = confirm(client, conversation)
+    asked = next(item for item in paused if item["type"] == "question")["questions"]
+    usage = next(item for item in asked if item["id"] == "usage")
+    assert "What usage should I price?" in usage["question"] and usage["options"] == []
+    done = events(
+        answer(
+            client,
+            conversation,
+            {"plan": {"skipped": True}, "usage": {"text": "about 2000 users"}},
+        )
+    )
+    report = done[-1]["report"]
+    # 2,000 users: 1,000 included, 1,000 over at $2 per 1,000, on top of $25 a month.
+    assert {item["monthly_usd"] for item in report["cost_estimates"]} == {27.0}
+    cost = [item for item in report["findings"] if item["requirement_id"] == "cost"]
+    assert len(cost) == 2 and all("$27.00" in item["claim"] for item in cost)
+    assert any("about 2000 users" in item for item in report["context"])
+    messages = detail(client, conversation)["messages"]
+    assert messages[-2]["content"] == "Candidates: skipped\nUsage: about 2000 users"

@@ -141,3 +141,33 @@ def test_budget_verdicts_are_conservative():
     free = estimate(PricePlan(name="Self-host", free_self_hosted=True), scenario(), "v1", [])
     assert budget_verdict([over, over2, free], 150.0)[0] == "unknown"  # hosting cost unpriced
     assert budget_verdict([], 150.0) is None and budget_verdict([over], None) is None
+
+
+def test_without_a_spending_limit_the_cost_finding_states_the_cheapest_computed_plan():
+    from vendor_intelligence.domain.contracts import CostEstimate
+    from vendor_intelligence.domain.pricing import price_verdict
+
+    def row(plan, monthly, status="computed", lower=False):
+        return CostEstimate(
+            vendor_id="v1",
+            plan=plan,
+            status=status,
+            monthly_usd=monthly,
+            is_lower_bound=lower,
+            fits_budget="unknown",
+            assumptions=[],
+            evidence_ids=["e1"],
+        )
+
+    verdict, claim = price_verdict([row("Pro", 99.0), row("Team", 49.5)], "users: 2,000 per month")
+    assert verdict == "met" and "Team" in claim and "about $49.50" in claim
+    assert "users: 2,000 per month" in claim
+    _, bounded = price_verdict([row("Self-hosted", 0.0, lower=True)], "no usage stated")
+    assert "at least $0.00" in bounded
+    verdict, claim = price_verdict(
+        [row("Enterprise", None, "custom_quote"), row("Pro", None, "needs_input")],
+        "no usage stated",
+    )
+    assert verdict == "unknown" and "priced only by quote" in claim
+    assert "needs usage numbers that were not stated" in claim
+    assert price_verdict([], "x")[0] == "unknown"

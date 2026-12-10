@@ -148,6 +148,32 @@ The checkpointed thread can now be continued by the user.
   wording. The old hard cap of 5,000 recorded steps per run is removed (2026-12-10); run length is
   bounded by the step budgets and loop limits, not by how many routing records are kept.
 
+### Cost without a spending limit, named vendors, product domains (2026-12-10)
+
+Found by validating a real run (Clerk, Auth0, Supabase Auth; Bedrock, $0.58, 114 s):
+- The brief dropped the three names, so the lead chose Auth0 and Firebase. Fix: `Brief.named_options`
+  (names copied from the user's own words, anything else dropped), the plan prompt, and `honour_named`
+  in code: two or more named options are the comparison.
+- Auth0 found no official docs because its company was set to "Okta" and only `okta.com` was trusted.
+  Fix: the product name and the company are each verified and every domain that passes is trusted
+  (`ResearchSources.known_as`, `official_domains`); search runs once per domain, fetch uses the
+  domain the page belongs to.
+- Pages over the size limit are read up to it and the report says so (`Page.truncated`), instead of
+  being refused. Not built: reading a page in sections.
+- Price was never researched or computed: pricing was brief "context", and the cost step returned at
+  once unless the buyer gave a hard monthly cap, so a price-sensitive buyer with no cap got no cost
+  comparison, and the recommendation ignored price. Fix: a built-in requirement `cost` ("published
+  pricing ... priced at their usage") is added whenever the buyer gave no spending limit; researchers
+  always record price plans; `price()` always computes (a limit only adds the "fits" verdict); its
+  finding is `met` with the computed figure (cheapest plan that could be priced) or `unknown` with the
+  reason; the writer prompt says to weigh those findings when price matters. The state field
+  `computed_requirement_id` names the row code computes (the buyer's limit, or `cost`).
+- When no usage numbers are stated, the first pause also asks "What usage should I price?" (kind
+  `cost`, free text, skippable). The answer goes through the same verified-numbers extraction as the
+  brief. Guests are not asked: plans priced by volume show "needs usage numbers".
+- A report whose cost cell is unknown is now "conditional", not "recommend": the price is unverified.
+- Also removed: the quantity (6), price-check (10) and plan passage (6) caps in the pricing models.
+
 ### Limits removed or raised for full-capability testing (2026-12-10)
 
 Owner's direction: test full capability first. Removed (old value in brackets); put back later only

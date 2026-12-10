@@ -278,6 +278,9 @@ class ResearchState(TypedDict, total=False):
     follow_ups: list[FollowUp]
     round: int
     focus: dict[str, str]
+    # The requirement whose finding code computes from verified prices instead of a researcher
+    # recording it: the buyer's spending limit when they gave one, else the built-in cost row.
+    computed_requirement_id: str | None
     # Questions already put to the person (normalised text) and the pauses so far.
     asked: list[str]
     ask_rounds: int

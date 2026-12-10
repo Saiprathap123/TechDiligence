@@ -14,6 +14,8 @@ from vendor_intelligence.domain.pricing import (
     UsageScenario,
     budget_verdict,
     estimate,
+    monthly_quantities,
+    price_verdict,
 )
 from vendor_intelligence.graph.state import (
     Bundle,
@@ -51,18 +53,26 @@ def verified_numbers(scenario: UsageScenario, texts: list[str]) -> UsageScenario
 async def price(state: ResearchState, runtime: Runtime[ResearchContext]) -> dict[str, Any]:
     """Verify the recorded price plans, compute the cost for the buyer's volume in code,
     and set the spending requirement from the result."""
-    scenario = state.get("scenario")
+    # Price is always researched. Without stated usage numbers a plan priced by volume cannot be
+    # totalled, and says so; without a spending limit there is simply no "fits the budget" verdict.
+    scenario = state.get("scenario") or UsageScenario(
+        quantities=[], seats=None, budget_cap_usd_per_month=None, budget_requirement_id=None
+    )
     findings = list(state["findings"])
-    if (
-        scenario is None
-        or scenario.budget_cap_usd_per_month is None
-        or scenario.budget_requirement_id is None
-    ):
-        return {"estimates": []}
-    cap, requirement_id = scenario.budget_cap_usd_per_month, scenario.budget_requirement_id
+    requirement_id = state.get("computed_requirement_id")
+    cap = (
+        scenario.budget_cap_usd_per_month
+        if requirement_id == scenario.budget_requirement_id
+        else None
+    )
     stated = next((item.text for item in state["requirements"] if item.id == requirement_id), "")
     notes = []
-    if "$" not in stated and "usd" not in stated.casefold() and "dollar" not in stated.casefold():
+    if (
+        cap is not None
+        and "$" not in stated
+        and "usd" not in stated.casefold()
+        and "dollar" not in stated.casefold()
+    ):
         notes.append(
             "The spending limit had no currency and was read as US dollars per month; "
             "correct it in chat if that is wrong."
@@ -121,13 +131,17 @@ async def price(state: ResearchState, runtime: Runtime[ResearchContext]) -> dict
 
     groups = await asyncio.gather(*(one(bundle) for bundle in state["bundles"]))
     estimates = [row for group in groups for row in group]
+    usage = "; ".join(monthly_quantities(scenario)[1].values())
+    if scenario.seats is not None:
+        usage = f"{usage}; {scenario.seats} seats" if usage else f"{scenario.seats} seats"
+    usage = usage or "no usage stated"
     for bundle, rows in zip(state["bundles"], groups, strict=True):
-        verdict = budget_verdict(rows, cap)
-        if verdict is None:
+        verdict = budget_verdict(rows, cap) if cap is not None else price_verdict(rows, usage)
+        if verdict is None or requirement_id is None:
             continue
-        # A finding may cite at most four records: the cheapest priced plan first.
+        # Cite the cheapest priced plan first.
         ordered = sorted(rows, key=lambda row: (row.monthly_usd is None, row.monthly_usd or 0))
-        cited = list(dict.fromkeys(ref for row in ordered for ref in row.evidence_ids))[:4]
+        cited = list(dict.fromkeys(ref for row in ordered for ref in row.evidence_ids))
         replacement = Finding(
             requirement_id=requirement_id,
             vendor_id=bundle.candidate.id,

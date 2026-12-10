@@ -6,9 +6,6 @@ from vendor_intelligence.domain.contracts import (
     Finding,
     Requirement,
 )
-from vendor_intelligence.domain.pricing import (
-    UsageScenario,
-)
 from vendor_intelligence.graph.state import Bundle
 
 
@@ -24,11 +21,10 @@ def find_gaps(
     findings: list[Finding],
     requirements: list[Requirement],
     bundles: list[Bundle],
-    scenario: UsageScenario | None,
+    computed: str | None,
 ) -> list[Gap]:
     """Requirement cells still unknown on a candidate that has sources worth searching.
     The spending requirement is excluded: the application computes it from prices."""
-    computed = scenario.budget_requirement_id if scenario else None
     known = {item.id for item in requirements}
     searchable = {item.candidate.id for item in bundles if item.page_urls}
     return [

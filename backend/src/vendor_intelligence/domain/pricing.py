@@ -33,7 +33,7 @@ class Quantity(StrictModel):
 
 
 class UsageScenario(StrictModel):
-    quantities: list[Quantity] = Field(max_length=6)
+    quantities: list[Quantity]
     seats: int | None = Field(description="Number of people who need access, if stated.")
     budget_cap_usd_per_month: float | None = Field(
         description="The buyer's stated monthly spending limit in US dollars, if any."
@@ -60,7 +60,7 @@ class PricePlan(StrictModel):
     max_units: float | None = Field(default=None, ge=0)
     custom_quote: bool = False
     free_self_hosted: bool = False
-    passage_ids: list[str] = Field(default_factory=list, max_length=6)
+    passage_ids: list[str] = Field(default_factory=list)
 
 
 class PlanCheck(StrictModel):
@@ -70,7 +70,7 @@ class PlanCheck(StrictModel):
 
 
 class PlanChecks(StrictModel):
-    checks: list[PlanCheck] = Field(max_length=10)
+    checks: list[PlanCheck]
 
 
 def monthly_quantities(scenario: UsageScenario) -> tuple[dict[str, float], dict[str, str]]:
@@ -222,6 +222,32 @@ def budget_verdict(
             "missing inputs)"
         )
     return "unknown", "Not resolved: " + "; ".join(reasons or ["too few priced plans"]) + "."
+
+
+def price_verdict(
+    estimates: list[CostEstimate], usage: str
+) -> tuple[Literal["met", "unknown"], str]:
+    """The cost finding when the buyer gave no spending limit: what the cheapest plan that could be
+    priced costs at their usage. It states a computed price (met), or why none could be priced
+    (unknown). It never ranks vendors or invents a price."""
+    priced = [item for item in estimates if item.monthly_usd is not None]
+    if priced:
+        best = min(priced, key=lambda item: item.monthly_usd or 0)
+        bound = "at least" if best.is_lower_bound else "about"
+        return (
+            "met",
+            f"The cheapest plan that could be priced, {best.plan}, is computed at {bound} "
+            f"${best.monthly_usd:,.2f} per month for {usage}.",
+        )
+    if not estimates:
+        return "unknown", "No published price plan could be verified against official sources."
+    reasons = {
+        "custom_quote": "priced only by quote",
+        "needs_input": "needs usage numbers that were not stated",
+        "over_plan_limit": "over the plan's limit",
+    }
+    why = "; ".join(sorted({reasons.get(item.status, item.status) for item in estimates}))
+    return "unknown", f"No plan could be priced for {usage}: {why}."
 
 
 def plan_from_arguments(arguments: dict[str, Any]) -> PricePlan:

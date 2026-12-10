@@ -15,6 +15,7 @@ from langgraph.types import Command, Send, interrupt
 from vendor_intelligence.agents.lead import candidate_from_name, extract_scenario
 from vendor_intelligence.domain.contracts import Candidate
 from vendor_intelligence.domain.intake import IntakeState
+from vendor_intelligence.domain.pricing import UsageScenario
 from vendor_intelligence.domain.questions import (
     Answer,
     Option,
@@ -67,10 +68,60 @@ async def confirm_plan(state: ResearchState, runtime: Runtime[ResearchContext]) 
     """Let the buyer approve or change the lead's candidates before any research is spent on
     them. Asked only when the lead chose a vendor the buyer did not name."""
     plan, intake = state["plan"], state["intake"]
-    if not (runtime.context.can_ask and lead_chose_candidates(plan.candidates, intake)):
+    if not runtime.context.can_ask:
         return {}
-    names = [item.name for item in plan.candidates]
-    question = Question(
+    update: dict[str, Any] = {}
+    waiting: list[Question] = []
+    if lead_chose_candidates(plan.candidates, intake):
+        waiting.append(plan_question(plan.candidates))
+    if needs_usage(state.get("scenario")):
+        waiting.append(USAGE_QUESTION)
+    if not waiting:
+        return {}
+    answers = pause(waiting)
+    if USAGE_QUESTION in waiting:
+        update.update(await usage_update(state, runtime, answers["usage"]))
+    if "plan" not in answers:
+        return update
+    return {**update, **await settle_plan(state, answers["plan"])}
+
+
+USAGE_QUESTION = Question(
+    id="usage",
+    kind="cost",
+    header="Usage",
+    question="What usage should I price? For example monthly active users, requests per month "
+    "or seats.",
+    why="Most vendors price by usage, so a monthly total needs your numbers. Without them each "
+    "plan shows its published price only.",
+    skip_effect="Prices are shown per plan, without a total for your usage.",
+)
+
+
+def needs_usage(scenario: UsageScenario | None) -> bool:
+    return scenario is None or (not scenario.quantities and scenario.seats is None)
+
+
+async def usage_update(
+    state: ResearchState, runtime: Runtime[ResearchContext], answer: Answer
+) -> dict[str, Any]:
+    """The buyer's own words about their usage, read into numbers the same way as the brief's."""
+    if answer.empty:
+        return {"notes": [f"The buyer skipped a question. {USAGE_QUESTION.skip_effect}"]}
+    context = [
+        *state.get("context", []),
+        f"The buyer said (asked: {USAGE_QUESTION.question}): {describe(answer)}",
+    ]
+    scenario = await extract_scenario(runtime, state["requirements"], context)
+    return {
+        "context": context,
+        "scenario": scenario or state.get("scenario"),
+        "asked": [*state.get("asked", []), normalise(USAGE_QUESTION.question)],
+    }
+
+
+def plan_question(candidates: list[Candidate]) -> Question:
+    return Question(
         id="plan",
         kind="plan",
         header="Candidates",
@@ -79,14 +130,25 @@ async def confirm_plan(state: ResearchState, runtime: Runtime[ResearchContext]) 
         "Untick any you do not want, or add your own.",
         options=[
             Option(label=item.name, description="" if item.vendor == item.name else item.vendor)
-            for item in plan.candidates
+            for item in candidates
         ],
         multiple=True,
-        default=names,
+        default=[item.name for item in candidates],
         skip_effect="All of them are researched.",
     )
-    for _ in range(PLAN_TRIES):
-        answer = pause([question])["plan"]
+
+
+async def settle_plan(state: ResearchState, answer: Answer) -> dict[str, Any]:
+    """Apply the buyer's answer about the candidates. Fewer than two is not a comparison, so the
+    run asks again, a few times, before leaving the list as the lead planned it."""
+    plan = state["plan"]
+    question = plan_question(plan.candidates)
+    for attempt in range(PLAN_TRIES):
+        if attempt:
+            question = question.model_copy(
+                update={"question": "Please keep at least two candidates to compare."}
+            )
+            answer = pause([question])["plan"]
         if answer.empty:
             return {}
         chosen = [item for item in plan.candidates if item.name in answer.selected]
@@ -100,9 +162,6 @@ async def confirm_plan(state: ResearchState, runtime: Runtime[ResearchContext]) 
         if len(final) >= 2:
             note = "Buyer reviewed the candidates: " + ", ".join(item.name for item in final) + "."
             return {"plan": plan.model_copy(update={"candidates": final}), "notes": [note]}
-        question = question.model_copy(
-            update={"question": "Please keep at least two candidates to compare."}
-        )
     return {"notes": ["The candidate list was left as the lead planned it."]}
 
 
@@ -167,7 +226,7 @@ async def ask(state: ResearchState, runtime: Runtime[ResearchContext]) -> Comman
     if any(item.kind == "cost" for item in answered):
         # The answer is the buyer's own words, so numbers in it count like any they wrote.
         scenario = await extract_scenario(runtime, state["requirements"], context) or scenario
-    computed = scenario.budget_requirement_id if scenario else None
+    computed = state.get("computed_requirement_id")
     focus: dict[str, dict[str, str]] = {}
     for item in answered:
         if item.candidate_id:
@@ -182,6 +241,7 @@ async def ask(state: ResearchState, runtime: Runtime[ResearchContext]) -> Comman
                 "requirements": state["requirements"],
                 "context": context,
                 "scenario": scenario,
+                "computed_requirement_id": computed,
                 # With no saved working notes (the process restarted while it waited), the
                 # researcher starts over rather than replacing a full result with a partial one.
                 "focus": hints if runtime.context.workspaces.get(candidate_id) else {},

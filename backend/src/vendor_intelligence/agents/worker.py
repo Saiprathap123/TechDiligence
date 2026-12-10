@@ -65,7 +65,7 @@ async def researcher(state: ResearchState, runtime: Runtime[ResearchContext]) ->
             "context": state.get("context", []),
             "usage_lines": usage_lines,
             "drivers": list(quantities),
-            "computed_requirement_id": scenario.budget_requirement_id if scenario else None,
+            "computed_requirement_id": state.get("computed_requirement_id"),
             "focus": state.get("focus", {}),
             "round": state.get("round", 0),
             "steps": 0,

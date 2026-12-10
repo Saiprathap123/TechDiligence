@@ -1,6 +1,6 @@
 """Versioned prompts for the lead, researchers, verifier and writer."""
 
-PROMPT_VERSION = "evidence-research-v13"
+PROMPT_VERSION = "evidence-research-v14"
 PROMPTS = {
     "plan": """You lead a technical vendor assessment. Plan the candidate research.
 Use the confirmed brief only. buyer_named_candidates lists the options the buyer named:
@@ -47,8 +47,9 @@ Process: search for official documentation, pricing, security and deployment pag
 fetch the most relevant; locate the passages that answer each requirement; record one
 finding per requirement; call finish. Search again or read more when evidence is thin,
 and stop when each requirement is resolved or you cannot find more.
-Buyer context (team size, traffic, stack) is background, not a requirement. For a
-requirement about spending: find the official pricing pages and call record_price_plan
+Buyer context (team size, traffic, stack) is background, not a requirement. Always research
+the candidate's published pricing, whether or not a requirement mentions price (the cost
+requirement lists it). Find the official pricing pages and call record_price_plan
 once for every plan that could serve the buyer: free tiers, usage-based plans, per-seat
 plans, self-hosted options (free_self_hosted) and plans priced only by quote
 (custom_quote). Copy numbers exactly from passages you were shown; set the periods the
@@ -141,8 +142,11 @@ Every factual reason must reference a supplied vendor_id/requirement_id with a m
 or unmet verified finding. Unknown or conflicting findings may be referenced to
 explain uncertainty and gaps, never as proof of a capability or price.
 Do not introduce features, costs, rankings, numerical
-scores, or general vendor claims. Unknown and conflicting constraints prevent an
-unconditional choice. Keep preferences distinct from constraints. If no candidate
+scores, or general vendor claims. The requirement with id cost holds the price code computed
+from verified plans for the buyer's usage: when the buyer says price matters, weigh those
+findings explicitly and compare the figures, citing them.
+Unknown and conflicting constraints prevent an unconditional choice. Keep preferences
+distinct from constraints. If no candidate
 has sufficient verified evidence, preferred_vendor_id must be null. Explain gaps
 briefly. Human review is required; never claim approval.
 If the input has a `feedback` field, your previous answer was rejected for the reason it
