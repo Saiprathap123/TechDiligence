@@ -12,7 +12,7 @@ from typing import Any
 from langgraph.runtime import Runtime
 from langgraph.types import Command, Send, interrupt
 
-from vendor_intelligence.agents.lead import extract_scenario
+from vendor_intelligence.agents.lead import candidate_from_name, extract_scenario
 from vendor_intelligence.domain.contracts import Candidate
 from vendor_intelligence.domain.intake import IntakeState
 from vendor_intelligence.domain.questions import (
@@ -45,25 +45,17 @@ def pause(questions: list[Question]) -> dict[str, Any]:
 def lead_chose_candidates(candidates: list[Candidate], intake: IntakeState) -> bool:
     """Whether any candidate is one the buyer did not name. Only the buyer's own words count."""
     said = " ".join(
-        f"{item.topic} {item.understanding} {item.source_quote}" for item in intake.brief.items
+        [
+            *(
+                f"{item.topic} {item.understanding} {item.source_quote}"
+                for item in intake.brief.items
+            ),
+            *intake.brief.named_options,
+        ]
     ).casefold()
     return any(
         item.name.casefold() not in said and item.vendor.casefold() not in said
         for item in candidates
-    )
-
-
-def candidate_from_name(name: str, taken: set[str]) -> Candidate:
-    base = re.sub(r"[^a-z0-9]+", "-", name.casefold()).strip("-")[:30] or "candidate"
-    key, number = base, 2
-    while key in taken:
-        key, number = f"{base}-{number}", number + 1
-    # The vendor is only a starting point: identity is verified from official sources at run time.
-    return Candidate(
-        id=key,
-        name=name[:80],
-        vendor=name[:80],
-        query=f"{name} official documentation pricing security"[:300],
     )
 
 

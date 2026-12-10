@@ -53,6 +53,9 @@ Return a decision with intent, brief and reply:
 Use semantic understanding, not exact words or fixed phrases. If the user wants
 to proceed without a reviewed brief, first present your understanding for review.
 
+When the user names vendors, products or technologies as options to compare or consider
+("clerk, auth0 or supabase auth"), list every one in named_options exactly as written, and
+keep them there through every revision of the brief unless the user withdraws one.
 Use concise topic headings suited to this specific decision, without a fixed
 category taxonomy. Group related answers; do not list answers chronologically.
 Interpret short answers using their preceding question and correct spelling.

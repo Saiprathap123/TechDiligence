@@ -184,7 +184,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
       <p className="eyebrow">Your technical decision</p>
       <h1 id="chat-title">What are you building or improving?</h1>
       <p>Describe your idea, current stack, or technologies to compare. We’ll clarify what matters.</p>
-      <p className="release-note">Confirm your requirements to start bounded public-source research, verification, and comparison. Search keywords go to Exa; research uses Groq. Do not share confidential information.</p>
+      <p className="release-note">Confirm your requirements to start bounded public-source research, verification, and comparison. Search keywords go to Exa; the configured model provider (Claude on Amazon Bedrock, or Groq) reads the sources. Do not share confidential information.</p>
     </div>
     <div className="transcript" aria-label="Conversation messages" role="region">
       {!messages.length && !loading && <p className="empty-chat">For example: “I’m building a RAG application. Compare vector databases for 10 million vectors, with Python support and a $100 monthly budget.”</p>}

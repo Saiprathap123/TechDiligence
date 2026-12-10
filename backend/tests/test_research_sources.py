@@ -135,7 +135,7 @@ def test_robots_disallow_stops_before_fetching_source(monkeypatch):
         lambda url: ("example.com", "93.184.216.34", "/docs"),
     )
 
-    def request(url, *args):
+    def request(url, *args, **kwargs):
         calls.append(url)
         return 200, "text/plain", b"User-agent: *\nDisallow: /"
 
@@ -154,7 +154,7 @@ def test_redirect_is_not_followed(monkeypatch):
         lambda url: ("example.com", "93.184.216.34", "/docs"),
     )
 
-    def request(url, *args):
+    def request(url, *args, **kwargs):
         calls.append(url)
         return (404, "text/plain", b"") if url.endswith("robots.txt") else (302, "", b"")
 

@@ -39,6 +39,10 @@ async def researcher(state: ResearchState, runtime: Runtime[ResearchContext]) ->
     stage(f"Researching {candidate.name}: starting research agent")
     workspace = runtime.context.workspaces.setdefault(candidate.id, Workspace())
     workspace.touched.clear()
+    # The product and its company can have different official sites; verify both.
+    known_as = getattr(runtime.context.sources, "known_as", None)
+    if callable(known_as):
+        known_as(candidate.vendor, candidate.name)
     writer = get_stream_writer()
     scenario = state.get("scenario")
     quantities, usage_notes = monthly_quantities(scenario) if scenario else ({}, {})

@@ -1,10 +1,12 @@
 """Versioned prompts for the lead, researchers, verifier and writer."""
 
-PROMPT_VERSION = "evidence-research-v12"
+PROMPT_VERSION = "evidence-research-v13"
 PROMPTS = {
     "plan": """You lead a technical vendor assessment. Plan the candidate research.
-Use the confirmed brief only. Keep explicitly named candidates (2-5); when none
-are named choose TWO plausible alternatives for this decision. Do not claim they
+Use the confirmed brief only. buyer_named_candidates lists the options the buyer named:
+research those, all of them, and do not replace them with your own choices. Add others
+only when fewer than two were named or the buyer asked for suggestions. When none are
+named choose TWO plausible alternatives for this decision. Do not claim they
 meet requirements. Use stable short IDs. For every candidate give vendor: the company
 that publishes the product (product LangSmith, vendor LangChain; repeat the name when they
 are the same).

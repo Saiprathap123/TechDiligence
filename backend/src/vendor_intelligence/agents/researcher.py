@@ -448,6 +448,10 @@ async def run_tool(
                 loaded.append({"url": url, "error": reason_text})
                 notes.append(f"failed {url}")
                 continue
+            if getattr(page, "truncated", False):
+                ws.limitations.append(
+                    f"{candidate.name}: {page.url} is very large; only its first part was read."
+                )
             page_id = store.add(page)
             store.by_url[url] = page_id
             if host := _host(page.url):
