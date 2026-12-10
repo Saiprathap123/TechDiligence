@@ -96,6 +96,7 @@ class ResearchContext:
     owner: UUID | None = None
     calls: int = 0
     usage: dict[str, int] = field(default_factory=dict)
+    cost_usd: float = 0.0
     semaphore: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(2))
     quota_exhausted: bool = False
     # Each researcher's working state by candidate id, so a failed or timed-out researcher's
@@ -109,8 +110,10 @@ class ResearchContext:
         self,
         task: str,
         invoke: Callable[[], Awaitable[tuple[Any, dict[str, int]]]],
+        trace_input: Any = None,
     ) -> Any:
-        """Record the routing decision before the call; trace, meter and classify failures."""
+        """Record the routing decision before the call; trace, meter, price, classify failures."""
+        from vendor_intelligence.observability.pricing import cost_of
         from vendor_intelligence.observability.tracing import trace_step
 
         if self.quota_exhausted:
@@ -132,20 +135,35 @@ class ResearchContext:
         await self.record({**route, "status": "started"})
         started = time.perf_counter()
         try:
-            with trace_step(self.owner, task, self.model.model) as trace_usage:
-                result, usage = await invoke()
-                trace_usage.update(usage)
+            with trace_step(self.owner, task, self.model.model) as trace:
+                trace.input = (
+                    trace_input  # set first, so a failed call still shows what it was given
+                )
+                try:
+                    result, usage = await invoke()
+                except Exception as error:
+                    trace.metadata = {"error_class": type(error).__name__}
+                    raise
+                trace.update(usage)
+                cost = cost_of(self.model.model, usage)
+                trace.cost = cost
+                trace.output = (
+                    result.model_dump(mode="json") if isinstance(result, BaseModel) else result
+                )
             for key, value in usage.items():
                 self.usage[key] = self.usage.get(key, 0) + value
+            spent = cost.total if cost else None
+            self.cost_usd += spent or 0.0
             await self.record(
                 {
                     "call_id": call_id,
                     "status": "completed",
                     "usage": usage,
+                    "cost_usd": None if spent is None else round(spent, 6),
                     "latency_ms": int((time.perf_counter() - started) * 1000),
                 }
             )
-            get_stream_writer()({"type": "usage", "usage": usage})
+            get_stream_writer()({"type": "usage", "usage": usage, "cost_usd": spent})
             return result
         except Exception as error:
             if isinstance(error, QUOTA_ERRORS):
@@ -162,7 +180,13 @@ class ResearchContext:
 
     async def call(self, task: str, data: dict[str, Any], schema: type[T]) -> T:
         async with self.semaphore:
-            result: T = await self._routed(task, lambda: self.model.generate(task, data, schema))
+            given = [
+                {"role": "system", "content": PROMPTS[task]},
+                {"role": "user", "content": data},
+            ]
+            result: T = await self._routed(
+                task, lambda: self.model.generate(task, data, schema), given
+            )
             return result
 
     @property
@@ -179,6 +203,7 @@ class ResearchContext:
                 lambda: self.model.narrate(  # type: ignore[attr-defined]
                     PROMPTS["narrate"], documents, instruction
                 ),
+                {"system": PROMPTS["narrate"], "documents": documents, "instruction": instruction},
             )
             return blocks
 
@@ -188,8 +213,19 @@ class ResearchContext:
         message: dict[str, Any] = await self._routed(
             "researcher_step",
             lambda: self.model.agent_step(PROMPTS["researcher_agent"], messages, tools),
+            agent_step_input(messages),
         )
         return message
+
+
+def agent_step_input(messages: list[dict[str, Any]]) -> dict[str, Any]:
+    """What a researcher step added: the messages since its last reply. Sending the whole growing
+    history with every step would repeat it up to 80 times; the first step also shows the prompt."""
+    last = max(
+        (i for i, item in enumerate(messages) if item.get("role") == "assistant"), default=-1
+    )
+    added: dict[str, Any] = {"messages": messages[last + 1 :]}
+    return {"system": PROMPTS["researcher_agent"], **added} if last < 0 else added
 
 
 @dataclass

@@ -96,6 +96,35 @@ transcript and brief onto the thread instead of the tables. Not tested here: the
 (the new ones included) run only in CI, because this machine has no local database; the
 checkpointer connection path with the real production options (`statement_timeout`) is untested.
 
+### Full traces, cost and logs (2026-12-10)
+
+Goal (owner): every run visible in Langfuse with input, output, intermediate steps, each model call
+with tokens and cost, and the run total.
+- One trace per turn (trace id = run id; `chat.turn`, or `chat.resume`), grouped by conversation as a
+  Langfuse session, tagged with provider and signed-in or guest, versioned by the prompt version.
+  Underneath: a span per graph node, a generation per model call, a tool observation per tool call.
+- Content: with `LANGFUSE_CAPTURE_CONTENT` on, the root shows the user's message and the reply; each
+  generation shows exactly what the model was given (system prompt and data) and what it returned;
+  a researcher step shows only what it added (the first step also shows the prompt, so the growing
+  history is not repeated up to 80 times); each tool call shows its arguments and result; a failed
+  call still shows its input. Everything passes through the secret masker and is clipped at
+  `LANGFUSE_MAX_FIELD_CHARS` (one oversized field makes Langfuse drop the whole batch). This reverses
+  the earlier rule that traces carry no content; the rule now says the owner controls it.
+- Cost: `observability/pricing.py` computes dollars from tokens with cache reads and writes priced
+  separately. Only a price read from a source is built in (Claude Sonnet 5.5: $2 in, $10 out, $0.10
+  cache read, $2.50 five-minute cache write per million tokens, from Anthropic's pricing table); other
+  models are priced by `MODEL_PRICES_JSON` or show no cost. Langfuse gets `cost_details` explicitly
+  (its docs: ingested costs take priority), so it does not need to know the model. Each recorded step
+  has `cost_usd`, the stream's usage events carry it, the run total is stored in `chat_runs.usage` as
+  `cost_micro_usd`, and the completed event carries `cost_usd`. These are list-price estimates; a cloud
+  provider's own rate or free-tier use can differ. Groq's price was not found on its pricing page, so
+  `openai/gpt-oss-120b` has no built-in price.
+- Logs: the package logger now emits INFO (it was being dropped), with `run_started` and
+  `run_completed` JSON lines carrying run and conversation ids, tokens, cost and latency, never content.
+- Guests: exported only with `LANGFUSE_TRACE_GUESTS` and without a user id.
+- Fixed on the way: a context variable reset in `trace_turn` raised when a cancelled stream was
+  finalised in another context; the cancellation test caught it.
+
 ### Resuming interrupted runs (2026-12-10)
 
 The checkpointed thread can now be continued by the user.

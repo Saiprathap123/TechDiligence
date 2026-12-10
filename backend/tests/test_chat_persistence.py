@@ -699,6 +699,50 @@ def test_resume_refuses_when_nothing_is_interrupted_or_the_caller_does_not_own_i
     assert guest.status_code == 401
 
 
+def test_a_runs_cost_is_stored_and_matches_the_cost_of_its_calls(clients, database, monkeypatch):
+    from vendor_intelligence.storage.chat_models import ChatRun
+
+    monkeypatch.setenv("MODEL_PRICES_JSON", '{"synthetic-model": {"input": 1.0, "output": 2.0}}')
+
+    class Provider(SyntheticResearchModel):
+        model = "synthetic-model"
+
+        async def understand(self, messages, state):
+            if state is None:
+                return summary(messages), {"input_tokens": 20, "output_tokens": 30}
+            return UnderstandingDecision(intent="confirm", brief=None, reply=""), {
+                "input_tokens": 30,
+                "output_tokens": 10,
+            }
+
+    app.dependency_overrides[get_provider] = lambda: Provider()
+    client, _ = clients
+    first = events(
+        client.post(
+            "/api/v1/chat/stream",
+            json={"request_id": str(uuid4()), "message": "Observability with a $200 budget"},
+        )
+    )
+    conversation = first[0]["conversation_id"]
+    second = events(
+        client.post(
+            "/api/v1/chat/stream",
+            json={
+                "request_id": str(uuid4()),
+                "conversation_id": conversation,
+                "message": "That captures my needs; take the next step",
+            },
+        )
+    )
+    assert second[-1]["cost_usd"] and second[-1]["cost_usd"] > 0
+    with Session(database) as session:
+        research = next(r for r in session.scalars(select(ChatRun)) if r.report)
+        per_call = sum(s["cost_usd"] for s in research.steps if s.get("cost_usd") is not None)
+        # the understanding call is billed too, so the run total is at least the research calls
+        assert research.usage["cost_micro_usd"] >= round(per_call * 1_000_000) - 1
+        assert research.usage["cost_micro_usd"] == round(second[-1]["cost_usd"] * 1_000_000)
+
+
 def test_a_run_can_record_more_than_five_thousand_steps(clients, database):
     from sqlalchemy import update
     from test_persistence import OWNER

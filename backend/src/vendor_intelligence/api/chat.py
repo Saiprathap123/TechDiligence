@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -23,6 +24,7 @@ from vendor_intelligence.agents.chat import (
     build_chat_graph,
     chat_graph,
 )
+from vendor_intelligence.agents.prompts import PROMPT_VERSION as RESEARCH_PROMPT_VERSION
 from vendor_intelligence.api.auth import bearer, current_user
 from vendor_intelligence.domain.chat_contracts import ChatMessage, ChatRequest, ResumeRequest
 from vendor_intelligence.domain.followup import trusted_report
@@ -257,7 +259,22 @@ def respond(
     async def stream() -> AsyncIterator[str]:
         nonlocal usage, status, error_code
         reply = ""
+        spent = 0.0  # dollars at list price, summed over the turn's priced model calls
         outcome = turn.intake
+
+        def run_summary() -> dict[str, Any]:
+            return {
+                "status": "failed" if sys.exc_info()[0] is not None else "completed",
+                "input_tokens": usage.get("input_tokens", 0),
+                "output_tokens": usage.get("output_tokens", 0),
+                "cache_read_input_tokens": usage.get("cache_read_input_tokens", 0),
+                "cost_usd": round(spent, 6) if spent else None,
+                "latency_ms": int((time.perf_counter() - started) * 1000),
+                "provider": provider.provider_name,
+                "model": provider.model,
+                "resumed": turn.resume,
+            }
+
         report: dict[str, object] | None = None
 
         async def record(entry: dict[str, Any]) -> None:
@@ -268,6 +285,20 @@ def respond(
             cast(ResearchModel, provider), sources, record=record, owner=owner
         )
         try:
+            logger.info(
+                json.dumps(
+                    {
+                        "event": "run_started",
+                        "run_id": str(turn.run_id),
+                        "conversation_id": str(turn.conversation_id)
+                        if turn.conversation_id
+                        else None,
+                        "provider": provider.provider_name,
+                        "model": provider.model,
+                        "resumed": turn.resume,
+                    }
+                )
+            )
             yield encode_event(
                 {
                     "type": "started",
@@ -290,53 +321,71 @@ def respond(
                 return
             async with asyncio.timeout(LIMITS.timeout_seconds):
                 with (
-                    trace_turn(owner, turn.run_id, provider.model)
+                    trace_turn(
+                        owner,
+                        turn.run_id,
+                        provider.model,
+                        name="chat.resume" if turn.resume else "chat.turn",
+                        user_input=turn.messages[-1].content
+                        if turn.messages and not turn.resume
+                        else "(resume)",
+                        conversation_id=turn.conversation_id,
+                        version=f"{PROMPT_VERSION}+{RESEARCH_PROMPT_VERSION}",
+                        tags=(provider.provider_name,),
+                    )
                     if turn.routing["selected_provider"] != "internal"
                     else nullcontext()
-                ):
-                    async with AsyncExitStack() as stack:
-                        graph = chat_graph
-                        options: dict[str, Any] = {}
-                        if (
-                            engine is not None
-                            and store is not None
-                            and owner is not None
-                            and turn.conversation_id
-                        ):
-                            # Signed-in: save every step under the conversation's thread.
-                            saver = await stack.enter_async_context(open_checkpointer(engine))
-                            graph = build_chat_graph(saver)
-                            options = {
-                                "config": thread_config(turn.conversation_id),
-                                "durability": "sync",
-                            }
-                        events = graph.astream(
-                            None
-                            if turn.resume
-                            else {
-                                "messages": turn.messages,
-                                "intake": turn.intake,
-                                "report": turn.report,
-                                # Saved state survives turns, so each turn starts this unset.
-                                "followup": False,
-                            },
-                            context=ChatContext(provider, context),
-                            stream_mode="custom",
-                            **options,
-                        )
-                        async for event in events:
-                            if event.get("type") == "intake":
-                                outcome = IntakeState.model_validate(event["state"])
-                                continue
-                            if event.get("type") == "report":
-                                report = event["report"]
-                                continue
-                            if event.get("type") == "delta":
-                                reply += event["text"]
-                            if event.get("type") == "usage":
-                                for key, value in event["usage"].items():
-                                    usage[key] = usage.get(key, 0) + value
-                            yield encode_event(event)
+                ) as turn_trace:
+                    try:
+                        async with AsyncExitStack() as stack:
+                            graph = chat_graph
+                            options: dict[str, Any] = {}
+                            if (
+                                engine is not None
+                                and store is not None
+                                and owner is not None
+                                and turn.conversation_id
+                            ):
+                                # Signed-in: save every step under the conversation's thread.
+                                saver = await stack.enter_async_context(open_checkpointer(engine))
+                                graph = build_chat_graph(saver)
+                                options = {
+                                    "config": thread_config(turn.conversation_id),
+                                    "durability": "sync",
+                                }
+                            events = graph.astream(
+                                None
+                                if turn.resume
+                                else {
+                                    "messages": turn.messages,
+                                    "intake": turn.intake,
+                                    "report": turn.report,
+                                    # Saved state survives turns, so each turn starts this unset.
+                                    "followup": False,
+                                },
+                                context=ChatContext(provider, context),
+                                stream_mode="custom",
+                                **options,
+                            )
+                            async for event in events:
+                                if event.get("type") == "intake":
+                                    outcome = IntakeState.model_validate(event["state"])
+                                    continue
+                                if event.get("type") == "report":
+                                    report = event["report"]
+                                    continue
+                                if event.get("type") == "delta":
+                                    reply += event["text"]
+                                if event.get("type") == "usage":
+                                    for key, value in event["usage"].items():
+                                        usage[key] = usage.get(key, 0) + value
+                                    spent += event.get("cost_usd") or 0.0
+                                yield encode_event(event)
+                    finally:
+                        if turn_trace is not None:
+                            turn_trace.finish(output=reply, **run_summary())
+                if spent:
+                    usage["cost_micro_usd"] = round(spent * 1_000_000)
                 if not reply.strip():
                     raise ValueError("Empty reply")
                 if store is not None and owner is not None:
@@ -353,6 +402,18 @@ def respond(
                         report,
                     )
                 status = "completed"
+                logger.info(
+                    json.dumps(
+                        {
+                            "event": "run_completed",
+                            "run_id": str(turn.run_id),
+                            "conversation_id": str(turn.conversation_id)
+                            if turn.conversation_id
+                            else None,
+                            **run_summary(),
+                        }
+                    )
+                )
             token = (
                 sign_guest_state(
                     outcome, [*turn.messages, ChatMessage(role="assistant", content=reply)]
@@ -364,6 +425,7 @@ def respond(
                 {
                     "type": "completed",
                     "usage": usage,
+                    "cost_usd": round(spent, 6) if spent else None,
                     "intake": outcome.model_dump(mode="json") if outcome else None,
                     "state_token": token,
                     "report": report,
