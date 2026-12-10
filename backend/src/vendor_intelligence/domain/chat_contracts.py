@@ -3,6 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from vendor_intelligence.domain.questions import Answer
+
 # Message, history and turn counts are intentionally unbounded here; the provider's own
 # context window is the only limit on how much a user may write.
 MessageText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -42,3 +44,11 @@ class ResumeRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     request_id: UUID
+
+
+class AnswerRequest(BaseModel):
+    """The person's answers to the questions a paused run asked, keyed by question id."""
+
+    model_config = ConfigDict(extra="forbid")
+    request_id: UUID
+    answers: dict[str, Answer]

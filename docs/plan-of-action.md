@@ -148,6 +148,50 @@ The checkpointed thread can now be continued by the user.
   wording. The old hard cap of 5,000 recorded steps per run is removed (2026-12-10); run length is
   bounded by the step budgets and loop limits, not by how many routing records are kept.
 
+### Asking the person mid-run (2026-12-10)
+
+Goal (owner): when an agent reaches a decision it cannot make alone, it stops and asks, and the
+same run continues from the answer; it is not a second research run.
+- Check before build: LangGraph's `interrupt()` + `Command(resume=...)` is the platform feature
+  (adopt). `backend/spikes/nested_interrupt.py` showed an interrupt raised inside the nested research
+  graph pauses the whole thread, surfaces as an `updates` chunk and in `state.tasks[].interrupts`,
+  and resumes without repeating finished steps; only the interrupted node re-runs from its top.
+- Who decides: the code decides *where* a run can stop; the agent decides *whether* to ask. A tool
+  loop cannot pause, so a researcher has an `ask_user` tool (offered only when the run can ask) that
+  queues a question in its workspace and carries on; the `ask` node after `verify` batches every
+  queued question into one pause. Three pause points: `confirm_plan` (the lead chose candidates the
+  buyer did not name: untick, add your own), `ask` (researcher questions: edition/deployment, vendor
+  identity, a usage number), and `approve_follow_up` (before another gap round once the run has spent
+  `FOLLOW_UP_APPROVAL_USD`, default $0.10; negative never asks).
+- Rules in code, not prompts: answers are the buyer's words about their situation and are added to
+  the buyer context, never to evidence or findings; every question has a skip and says what skipping
+  does; a cost answer re-extracts the usage scenario (numbers must still appear in the buyer's own
+  words); limits that keep a run from asking forever (2 questions per candidate, 8 per run, 3 pauses);
+  duplicate questions are dropped; guests cannot pause (no checkpointer), so they are never asked;
+  `HUMAN_QUESTIONS=off` turns it off.
+- API: a paused run ends its stream with a `question` event and `completed.awaiting_input`, and the
+  assistant message holds the question text. `GET /conversations/{id}` gains `pending_questions`
+  (from the checkpoint). `POST /conversations/{id}/answer {request_id, answers}` checks the answers
+  against the questions in the checkpoint, then continues the thread with `Command(resume=...)`. The
+  transcript line for the answers is written by the server from what was asked, and joins the
+  transcript only when the run finishes, so a failed attempt leaves the question open. The same
+  request id again replays the first answer. A repeated question after a "pick at least two" answer
+  pauses again.
+- Working notes (page text, ledgers, verifier cache) live in the request's context, which is gone when
+  the answer arrives. `graph/paused.py` holds them in this process for an hour so the follow-up
+  researches only the asked requirements; after a restart or a long wait the candidate is researched
+  again from the start (slower, not wrong). Spend shown in the follow-up question resets the same way.
+- UI: a question card (options, your own answer, skip and what skipping does) under the transcript;
+  the message box waits while a question is open; it survives a reload; a failed answer shows the
+  question again.
+- Tests: unit tests of the contract and rules; Postgres flow tests (pause, bad answers, answer, replay,
+  skip, "keep two to five", researcher question with a focused follow-up, restart, spend gate both
+  ways, guest); browser tests (card, reload while waiting, answer, skip). Existing tests run with
+  questions off by default (`no_questions` fixture).
+- Not done: asking from the report writer (no eligible candidate, ties), a hard-constraint failure
+  gate, per-run budget gate, and a question about vendor identity raised by the code itself rather
+  than by an agent. The spend gate counts spend in this process only.
+
 ### Follow-up conversation and session state (2026-12-09)
 
 Problem found: once a report existed, every message went through the requirements-understanding

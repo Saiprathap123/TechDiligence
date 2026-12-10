@@ -30,6 +30,7 @@ from vendor_intelligence.domain.pricing import (
     PricePlan,
     UsageScenario,
 )
+from vendor_intelligence.domain.questions import Question
 from vendor_intelligence.domain.session import RunSummary
 from vendor_intelligence.providers.errors import (
     BAD_REQUEST_ERRORS,
@@ -94,6 +95,9 @@ class ResearchContext:
     sources: SourceProvider = field(default_factory=ResearchSources)
     record: Callable[[dict[str, Any]], Awaitable[None]] = _no_record
     owner: UUID | None = None
+    # Whether this run may pause to ask the person something. Only a signed-in run can: a pause
+    # needs saved state to continue from, and a guest's run keeps none.
+    can_ask: bool = False
     calls: int = 0
     usage: dict[str, int] = field(default_factory=dict)
     cost_usd: float = 0.0
@@ -241,6 +245,7 @@ class Bundle:
     limitations: list[str]
     notes: list[str] = field(default_factory=list)
     plans: list[tuple[PricePlan, list[str]]] = field(default_factory=list)
+    questions: list[Question] = field(default_factory=list)
 
 
 def merge_bundles(left: list[Bundle], right: list[Bundle]) -> list[Bundle]:
@@ -270,6 +275,9 @@ class ResearchState(TypedDict, total=False):
     follow_ups: list[FollowUp]
     round: int
     focus: dict[str, str]
+    # Questions already put to the person (normalised text) and the pauses so far.
+    asked: list[str]
+    ask_rounds: int
 
 
 def stage(message: str) -> None:

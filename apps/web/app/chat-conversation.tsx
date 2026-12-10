@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { readChat, type EvidenceReport, type Intake, type Message } from "../lib/chat-stream";
+import { describeAnswer, readChat, type Answer, type EvidenceReport, type Intake, type Message,
+  type Question } from "../lib/chat-stream";
 import EvidenceComparison from "./evidence-report";
+import QuestionCard from "./question-card";
 
 type Props = {
   signedIn: boolean; conversationId: string | null; onRunning: (busy: boolean) => void;
@@ -31,6 +33,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
   const [report, setReport] = useState<EvidenceReport | null>(null);
   const [progress, setProgress] = useState<string[]>([]);
   const [resumable, setResumable] = useState(false);
+  const [questions, setQuestions] = useState<Question[]>([]);
   const stateToken = useRef<string | null>(null);
   const active = useRef<AbortController | null>(null);
   const currentId = useRef(conversationId);
@@ -49,6 +52,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
           setIntake(result.intake ?? null);
           setReport(result.report ?? null);
           setResumable(Boolean(result.resumable));
+          setQuestions(result.pending_questions ?? []);
           if (["failed", "cancelled", "running"].includes(result.last_run_status)) {
             setStage(`Previous response: ${result.last_run_status}`);
             setError(result.resumable
@@ -86,8 +90,21 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
     }));
   }
 
-  // Runs one streamed response. `text` is the message just sent; a resume has none.
-  async function execute(start: (signal: AbortSignal) => Promise<Response>, text?: string) {
+  // Continue a paused run with the answers. The same run carries on from where it stopped.
+  async function answerQuestions(answers: Record<string, Answer>) {
+    if (active.current || loading || !currentId.current) return;
+    const asked = questions;
+    const shown = asked.map(item => `${item.header}: ${describeAnswer(answers[item.id])}`).join("\n");
+    await execute(signal => fetch(`/api/chat/conversations/${currentId.current}/answer`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal,
+      body: JSON.stringify({ request_id: crypto.randomUUID(), answers }),
+    }), undefined, { shown, asked });
+  }
+
+  // Runs one streamed response. `text` is the message just sent; a resume has none, and an
+  // answer to a question shows the answers instead (`reply`).
+  async function execute(start: (signal: AbortSignal) => Promise<Response>, text?: string,
+    reply?: { shown: string; asked: Question[] }) {
     const controller = new AbortController();
     active.current = controller;
     const deadline = setTimeout(() => controller.abort("timeout"), 3_700_000);
@@ -100,7 +117,9 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
     let nextToken: string | null = null;
     let nextReport: EvidenceReport | null = null;
     let researchIncomplete = false;
+    let nextQuestions: Question[] = [];
     if (text !== undefined) setMessages(items => [...items, { role: "user", content: text }]);
+    if (reply) { setMessages(items => [...items, { role: "user", content: reply.shown }]); setQuestions([]); }
     setPartial(""); setError(""); setBusy(true);
     onRunning(true);
     setStage("Connecting");
@@ -118,6 +137,7 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
           setProgress(items => [...items.slice(-29), event.message]);
         }
         if (event.type === "delta") { answer += event.text; setPartial(answer); }
+        if (event.type === "question") nextQuestions = event.questions;
         if (event.type === "completed") {
           completed = true; nextIntake = event.intake ?? null; nextToken = event.state_token ?? null;
           nextReport = event.report ?? null;
@@ -125,21 +145,30 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
         }
       });
       if (!completed) throw new Error("Response did not complete");
-      completeHistory.current = resuming ? [...previous, { role: "assistant", content: answer }]
+      completeHistory.current = reply ? [...previous, { role: "user", content: reply.shown }, { role: "assistant", content: answer }]
+        : resuming ? [...previous, { role: "assistant", content: answer }]
         : [...previous, { role: "user", content: text }, { role: "assistant", content: answer }];
       setResumable(false);
+      setQuestions(nextQuestions);
       setMessages(items => [...items, { role: "assistant", content: answer }]);
       setIntake(nextIntake); stateToken.current = nextToken;
       if (nextReport) setReport(nextReport);
-      setPartial(""); setStage(researchIncomplete ? "Research incomplete" : "Response complete");
+      setPartial("");
+      setStage(nextQuestions.length ? "Waiting for your answer" : researchIncomplete ? "Research incomplete" : "Response complete");
     } catch (error) {
       if (text !== undefined) {
         setInput(text);
         if (!accepted) setMessages(items => items.slice(0, -1));
       }
+      if (reply) {
+        // The server keeps the question open until an answer completes, so show it again.
+        setMessages(items => items.slice(0, -1));
+        setQuestions(reply.asked);
+      }
       setStage(controller.signal.aborted ? "Response stopped" : "Response failed");
       const failure = error instanceof Error ? error.message : "The response was interrupted";
       if (resuming && failure.includes("no interrupted")) setResumable(false);
+      if (reply && failure.includes("No question is waiting")) setQuestions([]);
       setError(controller.signal.aborted ? "This response is incomplete. You can send another message or start a new chat." :
         failure);
     } finally {
@@ -176,6 +205,8 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
         "Requirements confirmed. Research is pending."}
     </p>}
     {report && intake?.report_id === report.id && <EvidenceComparison report={report} accepted={intake.phase === "completed"} />}
+    {questions.length > 0 && !busy && <QuestionCard key={questions.map(item => item.id).join()}
+      questions={questions} busy={busy} onSubmit={answerQuestions} />}
     {error && <p role="alert" aria-label="Chat error" className="error">{error}</p>}
     {resumable && !busy && <p className="resume-banner">
       <button type="button" onClick={resume}>Resume where it stopped</button>
@@ -184,14 +215,14 @@ export default function ChatConversation({ signedIn, conversationId, onRunning, 
     <form className="composer" onSubmit={send}>
       <label htmlFor="message">Message</label>
       <textarea id="message" ref={composer} value={input} onChange={event => setInput(event.target.value)}
-        rows={4} required disabled={busy || loading}
-        placeholder="Tell us about your requirements and constraints…" aria-describedby="chat-privacy" />
+        rows={4} required disabled={busy || loading || questions.length > 0}
+        placeholder={questions.length ? "Answer the question above to continue…" : "Tell us about your requirements and constraints…"} aria-describedby="chat-privacy" />
       <div className="composer-actions">
         <span id="chat-privacy" className="help">{signedIn ? "History is saved automatically to your account." : "Temporary guest chat. No saved history."} Review the agent’s understanding before an assessment. Do not share secrets.</span>
         {busy ? <button key="stop" type="button" className="secondary" onClick={event => {
           event.preventDefault(); active.current?.abort();
         }}>Stop response</button> :
-          <button key="send" disabled={loading || !input.trim()} type="submit">Send message</button>}
+          <button key="send" disabled={loading || !input.trim() || questions.length > 0} type="submit">Send message</button>}
       </div>
     </form>
   </section>;

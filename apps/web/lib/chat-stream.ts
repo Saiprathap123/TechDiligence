@@ -31,9 +31,17 @@ export type EvidenceReport = {
     monthly_usd: number | null; is_lower_bound: boolean; fits_budget: "yes" | "no" | "unknown";
     assumptions: string[]; evidence_ids: string[] }[];
 };
+export type QuestionOption = { label: string; description: string };
+export type Question = {
+  id: string; kind: "plan" | "scope" | "identity" | "cost" | "follow_up"; header: string;
+  question: string; why: string; options: QuestionOption[]; multiple: boolean; default: string[];
+  skip_effect: string; candidate_id: string | null; requirement_ids: string[];
+};
+export type Answer = { selected: string[]; text: string; skipped: boolean };
 export type ChatEvent = { type: "started"; run_id: string; conversation_id: string | null } |
   { type: "stage"; message: string } | { type: "delta"; text: string } |
-  { type: "usage"; usage: Record<string, number> } | { type: "completed"; usage: Record<string, number>;
+  { type: "usage"; usage: Record<string, number> } | { type: "question"; questions: Question[] } |
+  { type: "completed"; usage: Record<string, number>; awaiting_input?: boolean;
     intake?: Intake | null; state_token?: string | null; report?: EvidenceReport | null } |
   { type: "error"; code: string; message: string };
 
@@ -44,6 +52,9 @@ function parseEvent(raw: string): ChatEvent {
     (value.conversation_id === null || typeof value.conversation_id === "string") :
     value.type === "stage" || value.type === "error" ? typeof value.message === "string" :
     value.type === "delta" ? typeof value.text === "string" :
+    value.type === "question" ? Array.isArray(value.questions) &&
+      value.questions.every((item: unknown) => !!item && typeof (item as Question).id === "string" &&
+        typeof (item as Question).question === "string" && Array.isArray((item as Question).options)) :
     value.type === "usage" || value.type === "completed" ? value.usage && typeof value.usage === "object" : false;
   if (!valid) throw new Error("Invalid stream response");
   return value as ChatEvent;
@@ -80,4 +91,11 @@ export async function readChat(response: Response, onEvent: (event: ChatEvent) =
     await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
+}
+
+// What a person's answer reads as in the transcript. The server writes the same line from the
+// questions it asked, so what is shown now matches what is shown after a reload.
+export function describeAnswer(answer: Answer) {
+  const parts = [...answer.selected, answer.text.trim()].filter(Boolean);
+  return answer.skipped || !parts.length ? "skipped" : parts.join("; ");
 }

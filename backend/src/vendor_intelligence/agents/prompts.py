@@ -1,6 +1,6 @@
 """Versioned prompts for the lead, researchers, verifier and writer."""
 
-PROMPT_VERSION = "evidence-research-v11"
+PROMPT_VERSION = "evidence-research-v12"
 PROMPTS = {
     "plan": """You lead a technical vendor assessment. Plan the candidate research.
 Use the confirmed brief only. Keep explicitly named candidates (2-5); when none
@@ -60,6 +60,12 @@ requirement's verdict.
 In a follow-up round the task names an Unresolved focus: work only on those requirements,
 reuse the pages already loaded, try a different angle than the earlier attempt, and
 re-record each focus requirement (unknown is valid when the official sources do not say).
+When the task lists an ask_user tool you may put ONE question to the buyer, but only when
+their answer would change what you research or conclude and neither the buyer context nor
+the official sources can settle it (which edition or deployment they mean, which company is
+the right vendor, a usage number the pricing needs). Ask at most twice, never for evidence
+about the vendor, and never wait: carry on with everything else, record what depends on the
+answer as unknown, and finish. The buyer's answer is scope, not proof.
 Rules: evaluate THIS candidate only; other products in the context are alternatives,
 not a requirement that this product documents them. Missing evidence is unknown, never
 unmet; unmet needs affirmative evidence of absence or failure. Preserve edition,

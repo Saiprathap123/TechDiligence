@@ -22,6 +22,27 @@ from vendor_intelligence.graph.gaps import find_gaps
 from vendor_intelligence.graph.state import ResearchContext, ResearchState, stage
 
 
+async def extract_scenario(
+    runtime: Runtime[ResearchContext], requirements: list[Requirement], context: list[str]
+) -> UsageScenario | None:
+    """The buyer's usage numbers, kept only when they appear in the buyer's own words."""
+    texts = [item.text for item in requirements] + context
+    if not any(char.isdigit() for char in "".join(texts)):
+        return None
+    try:
+        extracted = await runtime.context.call(
+            "extract_usage",
+            {
+                "requirements": [item.model_dump() for item in requirements],
+                "buyer_context": context,
+            },
+            UsageScenario,
+        )
+        return verified_numbers(extracted, texts)
+    except Exception:
+        return None  # pricing then stays unknown; research itself is unaffected
+
+
 async def lead(state: ResearchState, runtime: Runtime[ResearchContext]) -> dict[str, Any]:
     stage("Lead agent: planning candidate research")
     items = state["intake"].brief.items
@@ -63,21 +84,7 @@ async def lead(state: ResearchState, runtime: Runtime[ResearchContext]) -> dict[
             if text and text in original.text
             else original
         )
-    scenario: UsageScenario | None = None
-    texts = [item.text for item in requirements] + context
-    if any(char.isdigit() for char in "".join(texts)):
-        try:
-            extracted = await runtime.context.call(
-                "extract_usage",
-                {
-                    "requirements": [item.model_dump() for item in requirements],
-                    "buyer_context": context,
-                },
-                UsageScenario,
-            )
-            scenario = verified_numbers(extracted, texts)
-        except Exception:
-            scenario = None  # pricing then stays unknown; research itself is unaffected
+    scenario = await extract_scenario(runtime, requirements, context)
     return {"requirements": scoped, "plan": plan, "context": context, "scenario": scenario}
 
 

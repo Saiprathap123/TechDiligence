@@ -22,6 +22,7 @@ from typing import Any, Literal, TypeVar, cast
 from uuid import UUID
 
 from langfuse import Langfuse, propagate_attributes
+from langgraph.errors import GraphBubbleUp
 
 from vendor_intelligence.observability.pricing import Cost, cost_of
 from vendor_intelligence.observability.redaction import mask
@@ -292,11 +293,17 @@ def observed(
         @functools.wraps(node)
         async def wrapper(state: Any, runtime: Any) -> Any:
             found = {"node": name, **(labels(state) if labels else {})}
+            paused: GraphBubbleUp | None = None
             with (
                 trace_labels(**found),
                 trace_step(runtime.context.owner, f"node.{name}", "", kind="span"),
             ):
-                return await node(state, runtime)
+                try:
+                    return await node(state, runtime)
+                except GraphBubbleUp as stop:
+                    # A pause to ask the person is not a failure: leave the span open and clean.
+                    paused = stop
+            raise paused
 
         return cast(NodeT, wrapper)
 

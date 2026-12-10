@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypedDict
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from langgraph.config import get_config, get_stream_writer
 from langgraph.graph import END, START, StateGraph
@@ -25,6 +26,7 @@ from vendor_intelligence.domain.contracts import (
     Requirement,
 )
 from vendor_intelligence.domain.pricing import PricePlan
+from vendor_intelligence.domain.questions import MAX_OPTIONS, Option, Question, normalise
 from vendor_intelligence.limits import LIMITS
 from vendor_intelligence.observability.tracing import trace_step
 from vendor_intelligence.tools.fetch import Page
@@ -142,6 +144,43 @@ TOOLS = [
     ),
 ]
 
+ASK_TOOL = _tool(
+    "ask_user",
+    "Ask the buyer one question when their answer would change what you research or conclude "
+    "and neither the buyer context nor the official sources can settle it: which edition or "
+    "deployment they mean, which company is the right vendor, a volume or seat count the "
+    "pricing needs. The buyer answers after you finish; do not wait. Keep working on every "
+    "other requirement, record what depends on the answer as unknown, then finish. Never ask "
+    "what the sources or buyer context already answer, and never ask for evidence about the "
+    "vendor: the buyer's answer is scope, not proof.",
+    {
+        "question": {"type": "string", "description": "One short, specific question."},
+        "why": {"type": "string", "description": "Why the answer changes the research."},
+        "kind": {
+            "type": "string",
+            "enum": ["scope", "identity", "cost"],
+            "description": "scope: edition/deployment/region; identity: which vendor or "
+            "product; cost: a volume, seats or usage number for pricing.",
+        },
+        "options": {
+            "type": "array",
+            "items": {"type": "string"},
+            "maxItems": MAX_OPTIONS,
+            "description": "Likely answers, each a short label. Leave empty for a free answer.",
+        },
+        "requirement_ids": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "The requirements that depend on the answer.",
+        },
+        "if_skipped": {
+            "type": "string",
+            "description": "What you will do if the buyer does not answer.",
+        },
+    },
+    ["question", "why", "kind"],
+)
+
 
 @dataclass
 class PassageStore:
@@ -215,6 +254,7 @@ class Workspace:
     turns: list[dict[str, Any]] = field(default_factory=list)
     limitations: list[str] = field(default_factory=list)
     known_hosts: set[str] = field(default_factory=set)
+    questions: list[Question] = field(default_factory=list)
 
 
 class AgentState(TypedDict, total=False):
@@ -333,7 +373,8 @@ async def reason(state: AgentState, runtime: Runtime[Any]) -> dict[str, Any]:
         ws.limitations.append(f"{candidate.name}: research reached its step guard.")
         return {"status": "stopped", "stop_reason": "step guard"}
     try:
-        message = await runtime.context.agent_call(build_messages(state), TOOLS)
+        tools = [*TOOLS, ASK_TOOL] if runtime.context.can_ask else TOOLS
+        message = await runtime.context.agent_call(build_messages(state), tools)
     except BAD_REQUEST_ERRORS:
         # The provider could not parse the model's tool call; let it try again, a few times.
         malformed = state.get("malformed", 0) + 1
@@ -499,7 +540,59 @@ async def run_tool(
         ws.touched.add(rid)
         return {"recorded": rid}, f"record_finding {rid} {draft.verdict}"
 
+    if name == "ask_user":
+        return queue_question(args, state, runtime)
+
     return {"error": f"Unknown tool {name!r}"}, f"unknown tool {name}"
+
+
+def queue_question(
+    args: dict[str, Any], state: AgentState, runtime: Runtime[Any]
+) -> tuple[dict[str, Any], str]:
+    """Keep the agent's question for the graph to put to the buyer. A tool loop cannot pause the
+    run itself, so the question waits in the workspace until the researcher has finished."""
+    ws, candidate = state["workspace"], state["candidate"]
+    if not runtime.context.can_ask:
+        return {"error": "The buyer cannot be asked in this run. Record unknown instead."}, (
+            "ask_user unavailable"
+        )
+    text = str(args.get("question", "")).strip()[:400]
+    if not text:
+        return {"error": "A question is required"}, "ask_user without a question"
+    if any(normalise(item.question) == normalise(text) for item in ws.questions):
+        return {"ok": True, "note": "You already asked this."}, "ask_user (already asked)"
+    if len(ws.questions) >= LIMITS.max_questions_per_candidate:
+        return {"error": "You have asked enough. Record unknown for the rest."}, (
+            "ask_user refused: limit reached"
+        )
+    given = str(args.get("kind"))
+    kind: Literal["scope", "identity", "cost"] = (
+        "identity" if given == "identity" else "cost" if given == "cost" else "scope"
+    )
+    labels = [item.strip()[:80] for item in as_list(args.get("options")) if item.strip()]
+    skip = str(args.get("if_skipped", "")).strip()[:300]
+    ws.questions.append(
+        Question(
+            id=f"{candidate.id}-q{len(ws.questions) + 1}-{uuid4().hex[:6]}",
+            kind=kind,
+            header={"scope": "Scope", "identity": "Vendor", "cost": "Usage"}[kind],
+            question=text,
+            why=str(args.get("why", "")).strip()[:400],
+            options=[Option(label=item) for item in dict.fromkeys(labels)][:MAX_OPTIONS],
+            skip_effect=skip
+            or "The research continues without this answer; what depends on it stays unknown.",
+            candidate_id=candidate.id,
+            requirement_ids=as_list(args.get("requirement_ids")),
+        )
+    )
+    return (
+        {
+            "ok": True,
+            "note": "Saved. The buyer answers after you finish. Do not wait: record what the "
+            "sources say, mark what depends on the answer as unknown, then finish.",
+        },
+        f"ask_user: {text[:80]}",
+    )
 
 
 async def act(state: AgentState, runtime: Runtime[Any]) -> dict[str, Any]:

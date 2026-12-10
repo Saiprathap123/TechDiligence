@@ -160,4 +160,5 @@ def assemble_bundle(candidate: Candidate, workspace: Workspace) -> Bundle:
         workspace.limitations,
         workspace.notes,
         plans,
+        list(workspace.questions),
     )

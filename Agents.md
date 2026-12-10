@@ -55,7 +55,9 @@ langgraph 1.2.x. Patterns to use:
   tool node with a conditional edge back to the model. Nodes may call provider SDKs
   directly.
 - Checkpointer for durable state (`langgraph-checkpoint-postgres`, not yet installed),
-  `thread_id` per run, `interrupt()` + `Command(resume=...)` for human acceptance.
+  `thread_id` per run, `interrupt()` + `Command(resume=...)` for human acceptance and for questions
+  a run asks mid-job (`agents/ask.py`). Human answers are scope and context, never vendor evidence;
+  every question can be skipped; guests (no checkpointer) are never asked.
 - Stream real events with `get_stream_writer` and `stream_mode="custom"`.
 - Nodes re-run from the top on retry or resume: keep side effects idempotent.
 - Check the docs before using an API; some features are version-gated.

@@ -119,6 +119,9 @@ test("signed-in evidence report reloads with its bound human acceptance", async 
   await send(page, title);
   await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
   await send(page, "fixture confirm requirements");
+  // Signed in, the run stops to ask about the candidates it chose, then carries on.
+  await expect(page.getByRole("form", { name: "Question from the agent" })).toBeVisible();
+  await page.getByRole("button", { name: "Send answers" }).click();
   await expect(page.getByRole("heading", { name: "Evidence comparison", exact: true })).toBeVisible();
   await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
   await send(page, "fixture confirm report acceptance");
@@ -165,3 +168,57 @@ for (const width of [320, 768, 1024, 1440]) {
     }
   });
 }
+
+test("a run asks which candidates to research, survives a reload while waiting, and continues from the answer", async ({ page }) => {
+  await signIn(page);
+  const title = `fixture summarize question ${crypto.randomUUID()}`;
+  await send(page, title);
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
+  await send(page, "fixture confirm requirements");
+  const card = page.getByRole("form", { name: "Question from the agent" });
+  await expect(card).toBeVisible();
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Waiting for your answer");
+  await expect(card).toContainText("I chose these candidates to compare");
+  await expect(card.getByRole("checkbox", { name: "v1" })).toBeChecked();
+  await expect(card.getByRole("checkbox", { name: "v2" })).toBeChecked();
+  await expect(card).toContainText("If you skip: All of them are researched.");
+  // While a question is open the message box waits for it.
+  await expect(page.getByLabel("Message", { exact: true })).toBeDisabled();
+  await expect(page.getByRole("heading", { name: "Evidence comparison", exact: true })).toHaveCount(0);
+
+  // The question is part of the saved conversation, not only of this page.
+  await page.reload();
+  await page.getByRole("complementary", { name: "Conversations" }).getByRole("button", { name: title, exact: true }).click();
+  await expect(card).toBeVisible();
+  await expect(page.getByRole("button", { name: "Resume where it stopped" })).toHaveCount(0);
+
+  await card.getByRole("checkbox", { name: "v2" }).uncheck();
+  await card.getByLabel("Add others (comma separated)").fill("Acme Cloud");
+  await card.getByRole("button", { name: "Send answers" }).click();
+  await expect(page.getByRole("heading", { name: "Evidence comparison", exact: true })).toBeVisible();
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
+  await expect(card).toHaveCount(0);
+  const transcript = page.getByRole("region", { name: "Conversation messages" });
+  await expect(transcript).toContainText("Candidates: v1; Acme Cloud");
+  await expect(page.locator(".evidence-report")).toContainText("Acme Cloud");
+  await expect(page.locator(".evidence-report")).not.toContainText("v2");
+  await expect(page.getByLabel("Message", { exact: true })).toBeEnabled();
+
+  // After a reload the answer and the report are still there, and nothing is asked again.
+  await page.reload();
+  await page.getByRole("complementary", { name: "Conversations" }).getByRole("button", { name: title, exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Evidence comparison", exact: true })).toBeVisible();
+  await expect(transcript).toContainText("Candidates: v1; Acme Cloud");
+  await expect(card).toHaveCount(0);
+});
+
+test("skipping the question researches the candidates as planned", async ({ page }) => {
+  await signIn(page);
+  await send(page, `fixture summarize skip ${crypto.randomUUID()}`);
+  await expect(page.getByRole("status", { name: "Agent status" })).toHaveText("Response complete");
+  await send(page, "fixture confirm requirements");
+  await page.getByRole("form", { name: "Question from the agent" }).getByRole("button", { name: "Skip" }).click();
+  await expect(page.getByRole("heading", { name: "Evidence comparison", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Conversation messages" })).toContainText("Candidates: skipped");
+  await expect(page.locator(".evidence-report")).toContainText("v2");
+});

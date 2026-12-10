@@ -74,3 +74,10 @@ summary { cursor: pointer; padding: .5rem 0; }
 .citations blockquote { margin: .35rem 0 0; padding-left: .75rem; border-left: 2px solid var(--line); }
 
 .resume-banner { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0; }
+
+.question-card { border: 1px solid var(--accent); padding: 1rem 1.25rem; margin: 1rem 0; }
+.question-card fieldset { border: 0; padding: 0; margin: 1rem 0; }
+.question-card legend { font-weight: 600; margin-bottom: .35rem; padding: 0; }
+.question-chip { display: inline-block; padding: 0 .5rem; margin-right: .25rem; border: 1px solid var(--line); font-size: .75rem; font-weight: 600; }
+.question-option { display: flex; gap: .5rem; align-items: flex-start; margin: .35rem 0; }
+.question-other { display: grid; gap: .25rem; margin: .5rem 0; font-size: .875rem; }
