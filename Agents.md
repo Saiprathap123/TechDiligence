@@ -113,8 +113,10 @@ A config-driven router across models/providers comes later; when it exists, reco
 routing decision before each call and make fallbacks explicit, never silent.
 
 ## MCP
-Use the official SDK. Exa search is consumed as an MCP client today. An internal
-vendor/evidence MCP server comes later. Servers accept only tokens issued for
+Use the official SDK. Exa search and GitHub (read-only, allowlisted tools, own token) are consumed as
+an MCP client today; more servers are added in `MCP_SERVERS_JSON`, read-only, each with an allowlist.
+Writing to another app is not built; when it is, every write needs the human's approval of the exact
+payload. An internal vendor/evidence MCP server comes later. Servers accept only tokens issued for
 themselves and never forward client tokens upstream.
 
 ## Observability

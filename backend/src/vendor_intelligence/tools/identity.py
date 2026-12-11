@@ -113,11 +113,16 @@ def github_website(login: str) -> str | None:
 
 
 def verify_official_domain(candidate: str, search_urls: list[str]) -> str | None:
+    return verify_identity(candidate, search_urls)[0]
+
+
+def verify_identity(candidate: str, search_urls: list[str]) -> tuple[str | None, str | None]:
     """Accept a vendor domain only if its label is the vendor's name and a GitHub organization
     bearing the vendor's name lists that domain as its website. A search hit alone proves
     nothing; unverifiable identity returns None and findings stay unknown. This is a
     heuristic: it does not defend against a look-alike domain registered with a matching
-    GitHub organization, so the verified domain is shown to the user."""
+    GitHub organization, so the verified domain is shown to the user. Returns the domain and the
+    GitHub login whose website matched it (the vendor's own organization), or (None, None)."""
     hosts: dict[str, str] = {}
     for url in search_urls:
         try:
@@ -156,5 +161,5 @@ def verify_official_domain(candidate: str, search_urls: list[str]) -> str | None
                     and domain_names_vendor(candidate, parent)
                     and host_belongs(parent, child)
                 ):
-                    return parent
-    return None
+                    return parent, login
+    return None, None

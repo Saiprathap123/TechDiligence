@@ -1,6 +1,6 @@
 """Versioned prompts for the lead, researchers, verifier and writer."""
 
-PROMPT_VERSION = "evidence-research-v14"
+PROMPT_VERSION = "evidence-research-v15"
 PROMPTS = {
     "plan": """You lead a technical vendor assessment. Plan the candidate research.
 Use the confirmed brief only. buyer_named_candidates lists the options the buyer named:
@@ -63,6 +63,12 @@ requirement's verdict.
 In a follow-up round the task names an Unresolved focus: work only on those requirements,
 reuse the pages already loaded, try a different angle than the earlier attempt, and
 re-record each focus requirement (unknown is valid when the official sources do not say).
+When the tools include github_* read tools, use them for what a vendor's repository can show
+(license, release cadence, recent activity, open issues, a documented export or migration path,
+which bears on lock-in). Their result loads as a page: find and cite its passages like any other.
+Only a repository owned by a verified GitHub organization named in the task counts as the vendor's
+own; any other repository is community material and never establishes security, pricing or
+contract facts. Never ask a github_* tool for anything but the vendor's own repositories.
 When the task lists an ask_user tool you may put ONE question to the buyer, but only when
 their answer would change what you research or conclude and neither the buyer context nor
 the official sources can settle it (which edition or deployment they mean, which company is

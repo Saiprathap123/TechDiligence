@@ -44,6 +44,11 @@ async def researcher(state: ResearchState, runtime: Runtime[ResearchContext]) ->
     if callable(known_as):
         known_as(candidate.vendor, candidate.name)
     writer = get_stream_writer()
+    sources = runtime.context.sources
+    orgs: list[str] = []
+    if callable(getattr(sources, "official_github", None)):
+        await sources.official_domains(candidate.vendor)  # type: ignore[attr-defined]
+        orgs = list(sources.official_github(candidate.vendor))  # type: ignore[attr-defined]
     scenario = state.get("scenario")
     quantities, usage_notes = monthly_quantities(scenario) if scenario else ({}, {})
     usage_lines = list(usage_notes.values())
@@ -66,6 +71,7 @@ async def researcher(state: ResearchState, runtime: Runtime[ResearchContext]) ->
             "usage_lines": usage_lines,
             "drivers": list(quantities),
             "computed_requirement_id": state.get("computed_requirement_id"),
+            "github_orgs": orgs,
             "focus": state.get("focus", {}),
             "round": state.get("round", 0),
             "steps": 0,

@@ -278,6 +278,7 @@ class AgentState(TypedDict, total=False):
     round: int
     finish_warned: bool
     computed_requirement_id: str | None
+    github_orgs: list[str]
 
 
 def as_list(value: Any) -> list[str]:
@@ -326,6 +327,12 @@ def render_task(state: AgentState) -> str:
     if state.get("usage_lines"):
         lines.append("Buyer usage per month, computed by code from the buyer's own numbers:")
         lines.extend(f"- {note}" for note in state["usage_lines"])
+    if state.get("github_orgs"):
+        lines.append(
+            "Verified GitHub organization(s) of this vendor: "
+            + ", ".join(state["github_orgs"])
+            + ". Only repositories they own count as the vendor's own."
+        )
     if state.get("focus"):
         lines.append(
             f"Unresolved focus (follow-up round {state.get('round', 1)}): verification could "
@@ -373,7 +380,10 @@ async def reason(state: AgentState, runtime: Runtime[Any]) -> dict[str, Any]:
         ws.limitations.append(f"{candidate.name}: research reached its step guard.")
         return {"status": "stopped", "stop_reason": "step guard"}
     try:
-        tools = [*TOOLS, ASK_TOOL] if runtime.context.can_ask else TOOLS
+        tools = [*TOOLS, ASK_TOOL] if runtime.context.can_ask else list(TOOLS)
+        discover = getattr(runtime.context.sources, "mcp_tools", None)
+        if callable(discover):
+            tools.extend(await discover())
         message = await runtime.context.agent_call(build_messages(state), tools)
     except BAD_REQUEST_ERRORS:
         # The provider could not parse the model's tool call; let it try again, a few times.
@@ -546,6 +556,18 @@ async def run_tool(
 
     if name == "ask_user":
         return queue_question(args, state, runtime)
+
+    handles = getattr(sources, "mcp_handles", None)
+    if callable(handles) and handles(name):
+        # A read-only tool of another app. Its result is a page, so findings cite its passages.
+        page = await sources.mcp_page(name, args, candidate.vendor)
+        if page.url in store.by_url:
+            return {"page_id": store.by_url[page.url], "note": "already loaded"}, f"{name} (again)"
+        page_id = store.add(page)
+        return (
+            {"page_id": page_id, "passages": store.count(page_id), "opening": page.text[:160]},
+            f"{name} -> {page_id}={page.url}",
+        )
 
     return {"error": f"Unknown tool {name!r}"}, f"unknown tool {name}"
 

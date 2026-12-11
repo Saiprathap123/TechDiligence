@@ -131,10 +131,11 @@ def sources(monkeypatch):
         return []
 
     def verify(name, urls):
-        return {"Auth0": "auth0.com", "Okta": "okta.com"}.get(name)
+        domain = {"Auth0": "auth0.com", "Okta": "okta.com"}.get(name)
+        return domain, domain and name.casefold()
 
     monkeypatch.setattr(ResearchSources, "_exa", exa)
-    monkeypatch.setattr(search_module, "verify_official_domain", verify)
+    monkeypatch.setattr(search_module, "verify_identity", verify)
     return ResearchSources(), asked
 
 
@@ -158,8 +159,8 @@ def test_a_name_that_verifies_nothing_does_not_hide_the_one_that_does(sources, m
     found, _ = sources
     monkeypatch.setattr(
         search_module,
-        "verify_official_domain",
-        lambda name, urls: "okta.com" if name == "Okta" else None,
+        "verify_identity",
+        lambda name, urls: ("okta.com", "okta") if name == "Okta" else (None, None),
     )
     found.known_as("Okta", "Auth0")
     asyncio.run(found.search("pricing", "Okta"))

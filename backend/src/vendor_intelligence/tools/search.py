@@ -10,8 +10,10 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
 from vendor_intelligence.tools.fetch import Page, fetch_page
+from vendor_intelligence.tools.github import page_from_result
 from vendor_intelligence.tools.hosts import host_belongs, url_is_official
-from vendor_intelligence.tools.identity import verify_official_domain
+from vendor_intelligence.tools.identity import verify_identity
+from vendor_intelligence.tools.mcp_registry import McpTools, load_servers
 
 EXA_ENDPOINT = "https://mcp.exa.ai/mcp?tools=web_search_exa"
 
@@ -51,6 +53,9 @@ class ResearchSources:
     def __init__(self) -> None:
         self._domains: dict[str, tuple[str, ...]] = {}
         self._aliases: dict[str, list[str]] = {}
+        self._github: dict[str, tuple[str, ...]] = {}
+        # Read-only tools of other apps (GitHub), only for the servers that are configured.
+        self.mcp = McpTools(load_servers())
         self.identity_errors: dict[str, str] = {}
 
     async def _exa(self, query: str) -> list[str]:
@@ -114,21 +119,45 @@ class ResearchSources:
         key = vendor.casefold()
         if key not in self._domains:
             found: list[str] = []
+            logins: list[str] = []
             for name in [vendor, *self._aliases.get(key, [])]:
                 try:
                     async with asyncio.timeout(60):
                         urls = await self._exa(f"{name[:80]} official website")
-                        domain = await asyncio.to_thread(verify_official_domain, name, urls)
+                        domain, login = await asyncio.to_thread(verify_identity, name, urls)
                 except Exception as error:
                     if isinstance(error, SearchUnavailable):
                         self.identity_errors[key] = str(error)
                     continue
                 if domain and domain not in found:
                     found.append(domain)
+                if login and login not in logins:
+                    logins.append(login)
             if found:
                 self.identity_errors.pop(key, None)
             self._domains[key] = tuple(found)
+            self._github[key] = tuple(logins)
         return self._domains[key]
+
+    def official_github(self, vendor: str) -> tuple[str, ...]:
+        """GitHub organizations verified as the vendor's own (their listed website matched the
+        vendor's official domain). Empty until the vendor's identity has been checked."""
+        return self._github.get(vendor.casefold(), ())
+
+    async def mcp_tools(self) -> list[dict[str, object]]:
+        return await self.mcp.tools()
+
+    def mcp_handles(self, name: str) -> bool:
+        return self.mcp.handles(name)
+
+    async def mcp_page(self, name: str, arguments: dict[str, object], vendor: str) -> Page:
+        """A read tool's result as a page: official only if its repository belongs to the vendor's
+        verified GitHub organization."""
+        server, tool = self.mcp.parts(name)
+        text = await self.mcp.call(name, arguments)
+        if server == "github":
+            return page_from_result(tool, arguments, text, set(self.official_github(vendor)))
+        return page_from_result(tool, {}, text, set())
 
     async def search(self, query: str, candidate: str | None = None) -> list[str]:
         if not query.strip() or len(query) > 300:

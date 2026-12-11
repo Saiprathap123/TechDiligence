@@ -148,6 +148,28 @@ The checkpointed thread can now be continued by the user.
   wording. The old hard cap of 5,000 recorded steps per run is removed (2026-12-10); run length is
   bounded by the step budgets and loop limits, not by how many routing records are kept.
 
+### Read-only GitHub through MCP (2026-12-11)
+
+Adopt: GitHub's own MCP server (`https://api.githubcopilot.com/mcp/`, Bearer token, `X-MCP-Readonly`
+and `X-MCP-Toolsets` headers, per its README and remote-server doc) through the official `mcp` SDK we
+already use for Exa; nothing custom on the protocol side. The tool names and arguments in the README
+were read partly from a summary, so they are checked against the live `tools/list` at run time and by
+`backend/spikes/github_mcp_live.py`; not yet run live (no token on this machine when it was built).
+- `tools/mcp_registry.py`: servers from config (`GITHUB_MCP_TOKEN`, `MCP_SERVERS_JSON`), https only,
+  a server without its token is left out. A tool is offered and callable only if it is on the server's
+  allowlist (GitHub: file contents, releases, tags, commits, issues, repository search). No write tool
+  can be reached, whatever the server offers. Own token only; no redirects; 40 s and 2 MB per call.
+- `tools/github.py`: a result becomes a page in the researcher's workspace (so findings cite exact
+  passages) at its github.com address. It is official only when the repository's owner is the GitHub
+  organization verified for that vendor (the one whose listed website matched its official domain; now
+  kept by `verify_identity`); anything else is community and cannot establish security, pricing or
+  contract facts. Search results never speak for a vendor.
+- The researcher is told the verified organization(s) and when to use the tools (lock-in: license,
+  release cadence, activity, export paths). Offered only when the server is configured.
+- Tests use an in-process stand-in server. Not tested: the real server, its auth scopes, rate limits.
+- Next, when wanted: other read servers in `MCP_SERVERS_JSON`; writing results out (Notion, Linear,
+  Slack, GitHub issues) through the same approval card as the questions.
+
 ### Cost without a spending limit, named vendors, product domains (2026-12-10)
 
 Found by validating a real run (Clerk, Auth0, Supabase Auth; Bedrock, $0.58, 114 s):
