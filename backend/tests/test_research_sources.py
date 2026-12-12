@@ -401,3 +401,53 @@ def test_the_exa_key_comes_from_the_environment_and_goes_in_a_header(monkeypatch
     assert exa_headers() == {}
     monkeypatch.setenv("EXA_API_KEY", "  secret-key  ")
     assert exa_headers() == {"Authorization": "Bearer secret-key"}
+
+
+def test_a_search_rate_limit_that_passes_is_retried_and_one_that_does_not_is_reported(monkeypatch):
+    import asyncio
+
+    from vendor_intelligence.tools import search as search_module
+    from vendor_intelligence.tools.search import ResearchSources, SearchUnavailable
+
+    pauses = []
+
+    async def no_wait(seconds):
+        pauses.append(seconds)
+
+    monkeypatch.setattr(search_module.asyncio, "sleep", no_wait)
+    busy = SearchUnavailable("The search service's free rate limit was reached; set EXA_API_KEY")
+    outcomes = [busy, busy, ["https://example.com/docs"]]
+
+    async def once(self, query):
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(ResearchSources, "_exa_once", once)
+    assert asyncio.run(ResearchSources()._exa("q")) == ["https://example.com/docs"]
+    assert pauses == [3.0, 6.0]  # the pause doubles
+
+    async def always(self, query):
+        raise busy
+
+    monkeypatch.setattr(ResearchSources, "_exa_once", always)
+    pauses.clear()
+    try:
+        asyncio.run(ResearchSources()._exa("q"))
+    except SearchUnavailable as error:
+        assert "rate limit" in str(error)
+    assert len(pauses) == search_module.RATE_LIMIT_TRIES - 1
+
+    other = SearchUnavailable("The search service timed out.")
+
+    async def broken(self, query):
+        raise other
+
+    monkeypatch.setattr(ResearchSources, "_exa_once", broken)
+    pauses.clear()
+    try:
+        asyncio.run(ResearchSources()._exa("q"))
+    except SearchUnavailable:
+        pass
+    assert pauses == []  # only a rate limit is worth waiting for

@@ -47,6 +47,10 @@ def search_failure(error: BaseException) -> SearchUnavailable:
     return SearchUnavailable("The search service is unavailable.")
 
 
+RATE_LIMIT_TRIES = 4
+RATE_LIMIT_PAUSE_SECONDS = 3.0
+
+
 class ResearchSources:
     """Discovery through the keyless Exa MCP service; one instance serves one request."""
 
@@ -59,6 +63,19 @@ class ResearchSources:
         self.identity_errors: dict[str, str] = {}
 
     async def _exa(self, query: str) -> list[str]:
+        """One search, retried with a growing pause when the free service says it is busy: several
+        candidates search at once, and a rate limit that passes in seconds should not leave a
+        vendor with no evidence."""
+        for attempt in range(RATE_LIMIT_TRIES):
+            try:
+                return await self._exa_once(query)
+            except SearchUnavailable as error:
+                if "rate limit" not in str(error) or attempt == RATE_LIMIT_TRIES - 1:
+                    raise
+                await asyncio.sleep(RATE_LIMIT_PAUSE_SECONDS * 2**attempt)
+        raise SearchUnavailable("The search service is unavailable.")  # unreachable
+
+    async def _exa_once(self, query: str) -> list[str]:
         # Fixed endpoint. Only our own optional Exa key is ever sent, as a header; no user
         # credentials are forwarded. No sampling, elicitation, roots, arbitrary tools, or
         # model-followed tool descriptions.

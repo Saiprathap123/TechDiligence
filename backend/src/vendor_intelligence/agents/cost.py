@@ -83,6 +83,7 @@ async def price(state: ResearchState, runtime: Runtime[ResearchContext]) -> dict
             return []
         stage(f"Pricing: verifying {bundle.candidate.name} plans and computing cost")
         accepted: set[str] = set()
+        why: dict[str, str] = {}
         try:
             result = await runtime.context.call(
                 "verify_pricing",
@@ -109,6 +110,7 @@ async def price(state: ResearchState, runtime: Runtime[ResearchContext]) -> dict
                 PlanChecks,
             )
             accepted = {check.plan for check in result.checks if check.supported}
+            why = {check.plan: check.reason for check in result.checks if not check.supported}
         except Exception as error:
             bundle.limitations.append(
                 f"{bundle.candidate.name}: pricing verification incomplete. {failure_reason(error)}"
@@ -123,9 +125,9 @@ async def price(state: ResearchState, runtime: Runtime[ResearchContext]) -> dict
             ):
                 rows.append(estimate(plan, scenario, bundle.candidate.id, ids))
             else:
+                reason = why.get(plan.name) or "not verified against official sources"
                 bundle.notes.append(
-                    f"{bundle.candidate.name}: price plan '{plan.name}' was not used "
-                    "(not verified against official sources)."
+                    f"{bundle.candidate.name}: price plan '{plan.name}' was not used ({reason})."
                 )
         return rows
 

@@ -56,6 +56,10 @@ to proceed without a reviewed brief, first present your understanding for review
 When the user names vendors, products or technologies as options to compare or consider
 ("clerk, auth0 or supabase auth"), list every one in named_options exactly as written, and
 keep them there through every revision of the brief unless the user withdraws one.
+When one requirement joins separate capabilities ("SAML SSO with SCIM provisioning",
+"Google login and email/password"), write one brief item per capability, so each can be
+checked on its own and one missing half does not hide the other. Keep a quantity or condition
+with the capability it belongs to.
 Use concise topic headings suited to this specific decision, without a fixed
 category taxonomy. Group related answers; do not list answers chronologically.
 Interpret short answers using their preceding question and correct spelling.

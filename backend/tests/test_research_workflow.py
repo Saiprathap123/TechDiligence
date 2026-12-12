@@ -699,6 +699,8 @@ def test_a_price_plan_the_verifier_rejects_is_not_used():
         report = result["report"]
         assert report.cost_estimates == []
         assert any("price plan 'Pro' was not used" in item for item in report.limitations)
+        # The reason the checker gave is kept, so a person can see why a price was set aside.
+        assert any("(Price not stated.)" in item for item in report.limitations)
 
     asyncio.run(run())
 
@@ -1607,3 +1609,17 @@ def test_a_stated_spending_limit_is_the_cost_requirement_and_no_second_row_is_ad
         assert [item.id for item in result["report"].requirements] == ["r1", "r2"]
 
     asyncio.run(run())
+
+
+def test_a_validation_failure_names_the_field_never_its_content():
+    from pydantic import ValidationError
+
+    from vendor_intelligence.domain.contracts import Candidate
+    from vendor_intelligence.graph.state import failure_reason
+
+    try:
+        Candidate(id="x", name="n" * 500, vendor="v", query="secret buyer words")
+    except ValidationError as error:
+        text = failure_reason(error)
+    assert "name: string_too_long" in text
+    assert "secret buyer words" not in text and "nnnn" not in text

@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from vendor_intelligence.domain.chat_contracts import ChatMessage
 from vendor_intelligence.domain.session import RunSummary
 
-SUMMARY_PROMPT_VERSION = "intake-understanding-v5"
+SUMMARY_PROMPT_VERSION = "intake-understanding-v6"
 _guest_key = secrets.token_bytes(32)
 _audience = "techdiligence:guest-intake-state"
 

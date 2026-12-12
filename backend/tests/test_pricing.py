@@ -85,17 +85,27 @@ def test_a_lower_bound_that_already_exceeds_the_cap_is_a_definite_no():
 
 
 def test_a_lower_bound_under_the_cap_stays_unknown():
-    plan = PricePlan(name="Starter", base_price_usd=10, driver="traces",
-                     driver_is_lower_bound=True, overage_usd=1, overage_per_units=1_000_000,
-                     included_units=1_000_000)
+    plan = PricePlan(
+        name="Starter",
+        base_price_usd=10,
+        driver="traces",
+        driver_is_lower_bound=True,
+        overage_usd=1,
+        overage_per_units=1_000_000,
+        included_units=1_000_000,
+    )
     result = estimate(plan, scenario(), "v1", [])
     assert result.fits_budget == "unknown"
 
 
 def test_per_seat_annual_and_yearly_base_are_normalised_to_months():
     plan = PricePlan(
-        name="Team", base_price_usd=120, base_period="year",
-        per_seat_usd=24, per_seat_period="year", seats_included=1,
+        name="Team",
+        base_price_usd=120,
+        base_period="year",
+        per_seat_usd=24,
+        per_seat_period="year",
+        seats_included=1,
     )
     result = estimate(plan, scenario(), "v1", [])
     assert result.monthly_usd == pytest.approx(10 + 4 * 2)  # 120/12 + (5-1) seats * 24/12
@@ -125,11 +135,43 @@ def test_plan_limit_is_enforced():
     assert estimate(plan, scenario(), "v1", []).status == "over_plan_limit"
 
 
+def test_a_free_plan_the_volume_outgrows_never_satisfies_the_budget():
+    # Found in a live run: a $0 plan capped below the buyer's volume was reported as "within the
+    # cap", though the plan cannot serve that volume at any price.
+    free = estimate(
+        PricePlan(name="Free", base_price_usd=0, driver="traces", max_units=50_000),
+        scenario(),
+        "v1",
+        [],
+    )
+    assert (free.status, free.monthly_usd, free.fits_budget) == ("over_plan_limit", 0.0, "no")
+    paid = estimate(PricePlan(name="Pro", base_price_usd=400), scenario(), "v1", [])
+    assert budget_verdict([free, paid], 150.0)[0] == "unknown"  # one priced plan is no proof
+    dearer = estimate(PricePlan(name="Max", base_price_usd=900), scenario(), "v1", [])
+    verdict, claim = budget_verdict([free, paid, dearer], 150.0)
+    assert verdict == "unmet" and "cheapest, Pro," in claim and "1 plan(s) cannot serve" in claim
+    assert budget_verdict([free], 150.0)[0] != "met"
+
+
+def test_a_long_explanation_from_the_model_does_not_fail_the_whole_check():
+    from vendor_intelligence.domain.pricing import PlanCheck
+
+    assert PlanCheck(plan="Pro", supported=False, reason="x" * 900).reason
+
+
 def test_budget_verdicts_are_conservative():
     core = estimate(
-        PricePlan(name="Core", base_price_usd=29, included_units=100_000, driver="traces",
-                  overage_usd=8, overage_per_units=100_000),
-        scenario(), "v1", [],
+        PricePlan(
+            name="Core",
+            base_price_usd=29,
+            included_units=100_000,
+            driver="traces",
+            overage_usd=8,
+            overage_per_units=100_000,
+        ),
+        scenario(),
+        "v1",
+        [],
     )
     verdict, claim = budget_verdict([core], 150.0)
     assert verdict == "met" and "$141" in claim

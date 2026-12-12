@@ -66,7 +66,7 @@ class PricePlan(StrictModel):
 class PlanCheck(StrictModel):
     plan: str = Field(max_length=80)
     supported: bool = Field(description="Is every recorded number and flag stated by the sources?")
-    reason: str = Field(min_length=1, max_length=200)
+    reason: str = Field(min_length=1)
 
 
 class PlanChecks(StrictModel):
@@ -112,7 +112,9 @@ def estimate(
     def finish(status: str, monthly: float | None, lower: bool) -> CostEstimate:
         cap = scenario.budget_cap_usd_per_month
         fits = "unknown"
-        if cap is not None and monthly is not None:
+        if status == "over_plan_limit":
+            fits = "no"  # the plan cannot serve this volume at any price
+        elif cap is not None and monthly is not None:
             if lower:
                 fits = "no" if monthly > cap else "unknown"
             else:
@@ -205,17 +207,23 @@ def budget_verdict(
             f"volume, within the ${cap:,.0f} cap.",
         )
     exceeds = [item for item in estimates if item.fits_budget == "no"]
+    # A plan the volume outgrows has no price to compare; it is set aside, not counted as dear.
+    too_dear = [item for item in exceeds if item.status != "over_plan_limit"]
+    outgrown = [item for item in exceeds if item.status == "over_plan_limit"]
     open_ended = [item for item in estimates if item.fits_budget == "unknown"]
-    if len(exceeds) >= 2 and not open_ended:
-        cheapest = min(exceeds, key=lambda item: item.monthly_usd or 0)
+    if len(too_dear) >= 2 and not open_ended:
+        cheapest = min(too_dear, key=lambda item: item.monthly_usd or 0)
+        note = f"; {len(outgrown)} plan(s) cannot serve this volume" if outgrown else ""
         return (
             "unmet",
-            f"Every priced plan found exceeds ${cap:,.0f} per month at the stated volume; "
-            f"the cheapest, {cheapest.plan}, is at least ${cheapest.monthly_usd:,.2f}.",
+            f"Every plan that can serve the stated volume exceeds ${cap:,.0f} per month; "
+            f"the cheapest, {cheapest.plan}, is at least ${cheapest.monthly_usd:,.2f}{note}.",
         )
     reasons = []
-    if exceeds:
-        reasons.append(f"{len(exceeds)} priced plan(s) exceed the cap")
+    if too_dear:
+        reasons.append(f"{len(too_dear)} priced plan(s) exceed the cap")
+    if outgrown:
+        reasons.append(f"{len(outgrown)} plan(s) cannot serve this volume")
     if open_ended:
         reasons.append(
             f"{len(open_ended)} option(s) cannot be priced (self-hosting, custom quote or "

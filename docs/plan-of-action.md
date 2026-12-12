@@ -148,6 +148,29 @@ The checkpointed thread can now be continued by the user.
   wording. The old hard cap of 5,000 recorded steps per run is removed (2026-12-10); run length is
   bounded by the step budgets and loop limits, not by how many routing records are kept.
 
+### Live stress test: five vendors, thirteen requirements (2026-12-12)
+
+`backend/evals/run_live.py` runs a plain-English brief through understanding and research with the
+real model and live web, no sign-in or database. Case: `evals/live_cases/b2b_auth.txt` (Clerk, Auth0,
+Supabase Auth, WorkOS, Keycloak; 50,000 MAU, 20 SSO connections, EU residency, a $1,500 cap).
+Run 1 (Bedrock Sonnet 5.5): 55 cells, 34 met / 1 unmet / 20 unknown, 127 excerpts from the vendors'
+own domains, 112 model calls, $3.23, 253 s, an honest abstention. It exposed:
+- A false "met" on the budget: Auth0's Free plan was "$0 within the cap" while the same table marked
+  it over its plan limit at this volume. Fixed: a plan the volume outgrows never fits, and the unmet
+  wording separates "too dear" from "cannot serve this volume".
+- WorkOS "SAML SSO with SCIM" came back unknown: the verifier rightly refused one half to cover both.
+  Fixed in the understanding prompt (v6): joined capabilities become one item each.
+- Clerk's price check failed structured-output validation with no hint why. Likely a long explanation
+  over a 200-character cap; the caps on model-written explanations are removed and the failure now
+  names the field (never the content). Price plans set aside now show the checker's reason.
+Run 2 (same brief, after the fixes): 65 cells over 13 requirements, 35 met / 1 unmet / 29 unknown, 104
+excerpts, 58 calls, $1.71, 152 s. WorkOS now shows SSO and SCIM separately, both met. Clerk was all
+unknown because the keyless Exa search hit its free rate limit (the run said so and guessed nothing);
+searches now retry with a growing pause. Not fixed: a "ship in six weeks" requirement is classed as
+a hard constraint though documentation cannot verify it, which blocks any recommendation; and the
+Supabase Pro "$25, within the cap" figure leaves out per-SSO-user charges because no SSO user count
+was stated. A clean run needs `EXA_API_KEY`.
+
 ### Read-only GitHub through MCP (2026-12-11)
 
 Adopt: GitHub's own MCP server (`https://api.githubcopilot.com/mcp/`, Bearer token, `X-MCP-Readonly`

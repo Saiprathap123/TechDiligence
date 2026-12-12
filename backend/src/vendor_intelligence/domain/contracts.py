@@ -94,7 +94,7 @@ class Verification(StrictModel):
         description="Does the evidence justify the verdict for the FULL buyer requirement, "
         "including every conjunction, scope condition and unit?"
     )
-    reason: str = Field(min_length=1, max_length=350)
+    reason: str = Field(min_length=1)
 
     @property
     def supported(self) -> bool:
@@ -167,7 +167,7 @@ class SourceRef(StrictModel):
 
 class SynthesisCheck(StrictModel):
     # The reason comes first so the model works it out before it commits to the verdict.
-    reason: str = Field(min_length=1, max_length=350)
+    reason: str = Field(min_length=1)
     faithful: bool
 
 
@@ -182,7 +182,7 @@ class FollowUp(StrictModel):
         description="For retry: a concrete new source or search angle, different from what "
         "was already tried. Empty when accepting unknown.",
     )
-    reason: str = Field(min_length=1, max_length=200)
+    reason: str = Field(min_length=1)
 
 
 class GapReview(StrictModel):

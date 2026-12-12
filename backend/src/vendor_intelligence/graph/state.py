@@ -83,7 +83,13 @@ def failure_reason(error: Exception) -> str:
         return "The model call timed out; no verified result was obtained."
     if isinstance(error, ModelRefusal):
         return "The model declined this request; no verified result was obtained."
-    if isinstance(error, (*BAD_REQUEST_ERRORS, ValidationError)):
+    if isinstance(error, ValidationError):
+        found = "; ".join(
+            f"{'.'.join(str(part) for part in item['loc'])}: {item['type']}"
+            for item in error.errors()[:3]
+        )
+        return f"The model response failed structured-output validation ({found})."
+    if isinstance(error, BAD_REQUEST_ERRORS):
         return "The model response failed structured-output validation."
     if isinstance(error, ValueError):
         return "The execution budget or model-output validation prevented completion."
