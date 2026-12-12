@@ -1,20 +1,79 @@
 # TechDiligence
 
-Evidence-driven technology evaluation for engineering and AI teams. Compare platforms, infrastructure, APIs, and developer tools using verified technical evidence.
+Evidence-driven technology decisions. Describe what you are building and which options you are
+weighing, and TechDiligence researches each option's own documentation, checks every claim against
+an exact excerpt, computes cost for your usage in code, and returns a reviewable report with a
+conditional recommendation or an explicit abstention.
 
-The AI Technical Vendor Intelligence product will compare scoped candidates against user-confirmed requirements, verify claims, preserve unknowns/conflicts, and require human review.
+Built with LangGraph, FastAPI, Next.js, PostgreSQL and Claude on Amazon Bedrock.
 
-## Current working slice
+## What a run looks like
 
-Chat interprets requirements and presents a reviewable brief: what you need and want become requirements, facts about your situation (team, traffic, stack) become background. Confirmation starts a LangGraph lead that plans the candidates, parallel tool-using researcher agents (one per candidate), an independent evidence verifier, a pricing step and a recommendation check. The report shows a complete requirement/candidate matrix, exact source excerpts, verification reasons, unknown/conflicting findings and, when you state a monthly budget and your volume, a cost table whose arithmetic is computed by code from verified published prices. Human acceptance binds to the reviewed report and brief; corrections require a new reviewed version. There is no keyword-based approval lookup or mandatory project/save form.
+1. **Brief.** You write what you need in plain language. The assistant restates it as a reviewable
+   brief: requirements, preferences, background facts and the options you named. You confirm or correct.
+2. **Plan.** A lead agent researches the options you named (and chooses its own only when you named
+   fewer than two). If it picks vendors you did not name, it asks you first (signed in).
+3. **Research.** One researcher agent per candidate, in parallel, chooses its own tools: search,
+   fetch, find and read passages, read-only GitHub, record findings and published price plans.
+4. **Verification.** An independent verifier checks each finding against the exact excerpts it cites.
+   Unresolved requirements go back for targeted follow-up research until progress stops.
+5. **Cost.** Plain code, never the model, computes monthly cost for your stated usage from verified
+   price plans, and checks it against your budget if you gave one.
+6. **Report.** A requirement-by-candidate matrix, every excerpt with its source, a cost table, tradeoffs,
+   risks, what would change the decision and the sources. Claude's native citations link each `[n]`
+   to the excerpt it rests on. Export to PDF, Word or Excel. You accept the report or send corrections.
 
-Sign-in is optional. Guests keep chat, review state and results only in browser/request memory, with no PostgreSQL or Langfuse export. Guest state expires after an hour or backend restart. Signed-in history, evidence reports, pre-call routing records, usage, latency and acceptance state persist automatically with ownership checks. Apply migration 0004 before using signed-in research. Legacy project/draft tables remain preserved, while their routes return 404.
+When an agent reaches a decision only you can make (which edition you mean, your expected usage,
+whether another round of research is worth the spend), the run pauses with a question, and your
+answer continues the same run. Every question can be skipped.
 
-Public discovery consumes the official Exa MCP search service through the official Python MCP SDK. It works without a key, but the keyless tier is rate limited and repeated runs can hit it (the report then says the search service was rate limited); set `EXA_API_KEY` (a free Exa account) for your own allowance; no paid fallback or arbitrary MCP tools are enabled. Search results are untrusted discovery hints. Controlled HTTPS fetch checks robots, pins public DNS addresses, rejects credentials/query strings/private networks, follows redirects only inside the already-verified vendor domain (at most three hops, every hop re-checked), and bounds time and bytes. Full pages remain ephemeral; the model selects passage IDs and code retains exact excerpts. Initial factual verdicts require a vendor domain verified at run time (its label matches the vendor name and a same-named GitHub organization lists it as its website) plus verifier support. Unrecognized, blocked, stale or unsupported evidence remains unknown.
+## Engineering notes
 
-Models are configuration: `MODEL_PROVIDER=groq` (free tier, slow) or `MODEL_PROVIDER=bedrock` (Claude Sonnet 5.5 on Amazon Bedrock through the standard AWS credential chain, `AWS_REGION`, `BEDROCK_MODEL_ID`), plus `GROQ_CHAT_MODEL`. Understanding and planning use strict structured outputs. Each candidate is researched by a tool-using LangGraph agent (search, fetch, find/read passages, record findings, finish) whose context is rebuilt from a compact ledger each step, so requests stay small. SSE sends real stages, including each tool the agent calls. There are no artificial caps on message length, turns, tokens, pages or model calls; only termination guards (a per-agent step guard, repeat/error detection and a one-hour hang guard, `RESEARCH_TIMEOUT_SECONDS`) and the provider's own limits. The free Groq tier allows 8,000 tokens per minute, so runs wait for reported capacity and can be slow; a quota error stops the run without retrying. `GROQ_MIN_CALL_INTERVAL_SECONDS` optionally adds a fixed gap (default 0).
+- **Evidence is enforced in code.** A finding can cite only passages the agent actually retrieved;
+  `met` and `unmet` need an exact excerpt from a source attributed to the vendor plus verifier
+  support; missing evidence is `unknown`; conflicting sources keep both excerpts. Confidence is
+  derived from source tier and verification, never from the model.
+- **Vendor identity is verified at run time.** An official domain is trusted only when its name
+  matches the vendor and a same-named GitHub organization lists it as its website. A product and its
+  parent company are each verified, so a product's own site counts.
+- **Durable runs.** The graph is checkpointed in PostgreSQL per conversation. An interrupted run
+  resumes from its last saved step without repeating finished research, and questions use
+  LangGraph's `interrupt()` and `Command(resume=...)`.
+- **Tools through MCP.** Exa search and a read-only GitHub connector use the official MCP SDK. Each
+  server has an allowlist of tools and its own token; a GitHub repository counts as official only
+  when it belongs to the organization verified for that vendor. Everything a tool returns is
+  treated as untrusted data.
+- **Safe fetching.** HTTPS only, DNS-pinned public addresses, robots.txt checks, no credentials or
+  private networks, redirects only inside the verified vendor domain, bounded time and size.
+- **Observability and evals.** Every turn is traced in Langfuse with latency, tokens and cost per
+  model call. An offline eval harness scores frozen, hand-labelled cases for verdict accuracy, false
+  `met` verdicts, citation validity and run-to-run consistency, and `backend/evals/run_live.py` runs
+  a brief end to end against the live web.
+- **Security.** Supabase sign-in with PostgreSQL row-level security (guests are never stored),
+  owner-scoped data, secret masking in traces, and CI that runs the backend suite against real
+  PostgreSQL and a Playwright browser suite.
 
-Keep this development build on loopback. It is request-scoped, without durable workers/restart recovery or shared multi-process abuse controls. Langfuse exports signed-in metadata/model usage/tool spans when configured; credentials and synthetic OTLP ingestion were accepted, but trace readback/dashboard visibility remains unconfirmed. Synthetic evals and a small live retrieval smoke do not establish broad vendor accuracy or production readiness.
+## Results
+
+| Run | Candidates | Requirements | Cited excerpts | Cells verified `met` | Time | Cost |
+|---|---|---|---|---|---|---|
+| Auth for a small SaaS | Clerk, Auth0, Supabase Auth | 5 | 52 | 14 of 15 | about 2 min | $0.58 |
+
+Claude Sonnet 5.5 on Amazon Bedrock, from the vendors' own documentation, at list price. A cell
+without verified evidence is reported as `unknown`, not guessed. The offline eval corpus
+(four hand-labelled cases, including a page with an injected instruction and a vendor with no
+documentation) scores 1.00 on verdict accuracy, excerpt validity and consistency, with no false
+`met`. These are small, self-authored cases and show the checks work, not broad vendor accuracy.
+
+## Using it
+
+Models are configuration: `MODEL_PROVIDER=bedrock` (Claude Sonnet 5.5 through the standard AWS
+credential chain, `AWS_REGION`, `BEDROCK_MODEL_ID`) or `MODEL_PROVIDER=groq` (free tier, slower).
+Sign-in is optional: guests keep nothing, signed-in users get saved history, resumable runs and
+questions. Search uses the official Exa MCP service; set `EXA_API_KEY` (a free Exa account) for your
+own rate allowance. Set `GITHUB_MCP_TOKEN` to let researchers read vendors' repositories, read-only.
+`HUMAN_QUESTIONS=off` turns the mid-run questions off. Run it on loopback for now: it is a local
+build and no hosted deployment is provided yet.
 
 ## Local development
 
@@ -44,7 +103,7 @@ If uv's default cache is unavailable in a restricted environment, point `UV_CACH
 
 ## Try it
 
-With the API and web app running, open http://127.0.0.1:3000, paste a message exactly as written, read the brief the assistant shows, then reply `confirm` (or send a correction first). On Claude via Bedrock a research run takes one to two minutes and costs roughly $0.30 to $0.50; on the free Groq tier expect it to be much slower. Each report lists its limits and every source it used.
+With the API and web app running, open http://127.0.0.1:3000, paste a message exactly as written, read the brief the assistant shows, then reply `confirm` (or send a correction first). On Claude via Bedrock a run takes a few minutes and costs roughly $0.50 for three candidates and a few dollars for five with many requirements; the free Groq tier is much slower. Each report lists its limits and every source it used.
 
 **1. Observability with a budget** (three platforms, cost at your volume)
 

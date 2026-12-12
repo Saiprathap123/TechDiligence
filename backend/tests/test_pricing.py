@@ -213,3 +213,21 @@ def test_without_a_spending_limit_the_cost_finding_states_the_cheapest_computed_
     assert verdict == "unknown" and "priced only by quote" in claim
     assert "needs usage numbers that were not stated" in claim
     assert price_verdict([], "x")[0] == "unknown"
+
+
+def test_a_plan_with_fees_the_model_cannot_total_is_priced_as_a_minimum():
+    # Found in a live run: a plan's base price was shown as the whole cost, "within the cap",
+    # though the page also charges per SSO user and no SSO user count was known.
+    plan = PricePlan(
+        name="Pro (with SAML SSO)",
+        base_price_usd=25,
+        other_charges=["$0.015 per SSO MAU beyond 50 included"],
+    )
+    row = estimate(plan, scenario(), "v1", [])
+    assert (row.status, row.monthly_usd, row.is_lower_bound) == ("computed", 25.0, True)
+    assert any("$0.015 per SSO MAU" in item for item in row.assumptions)
+    # A minimum that fits does not prove the plan fits; only a minimum over the cap is a "no".
+    assert row.fits_budget == "unknown"
+    assert budget_verdict([row], 150.0)[0] == "unknown"
+    plain = estimate(PricePlan(name="Pro", base_price_usd=25), scenario(), "v1", [])
+    assert plain.fits_budget == "yes" and budget_verdict([plain], 150.0)[0] == "met"

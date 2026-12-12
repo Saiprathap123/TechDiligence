@@ -132,6 +132,13 @@ TOOLS = [
                 "type": "boolean",
                 "description": "Free software you run yourself.",
             },
+            "other_charges": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Other fees the page lists for this plan that the fields above "
+                "cannot total, each copied as written (for example a charge per SSO user). "
+                "The plan is then priced as a minimum.",
+            },
             "passage_ids": {"type": "array", "items": {"type": "string"}},
         },
         ["name", "passage_ids"],

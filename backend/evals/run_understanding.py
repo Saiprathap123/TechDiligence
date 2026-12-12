@@ -55,7 +55,7 @@ def main():
     parser.add_argument("--case", action="append", default=[])
     args = parser.parse_args()
     if not args.live:
-        parser.error("Pass --live to permit at most four bounded synthetic model calls")
+        parser.error("Pass --live to permit one bounded synthetic model call per selected case")
     corpus = Path(__file__).with_name("understanding_cases.json").read_bytes()
     cases = [case for case in json.loads(corpus) if not args.case or case["id"] in args.case]
     if not cases:
@@ -75,9 +75,32 @@ def main():
             and ("same_brief" not in case or same == case["same_brief"])
         )
         if case["id"] == "synthesized_summary":
-            budget = [item for item in outcome.get("brief", {}).get("items", [])
-                      if "$100" in item["source_quote"] or "$500" in item["source_quote"]]
+            budget = [
+                item
+                for item in outcome.get("brief", {}).get("items", [])
+                if "$100" in item["source_quote"] or "$500" in item["source_quote"]
+            ]
             passed = passed and bool(budget) and all(item["kind"] == "context" for item in budget)
+        items = outcome.get("brief", {}).get("items", [])
+        if "forbid_constraint_quote" in case:
+            passed = passed and not any(
+                item["kind"] == "constraint"
+                and case["forbid_constraint_quote"].casefold() in item["source_quote"].casefold()
+                for item in items
+            )
+        if "no_item_with_all" in case:
+            passed = passed and not any(
+                all(
+                    word.casefold() in item["understanding"].casefold()
+                    for word in case["no_item_with_all"]
+                )
+                for item in items
+            )
+        if "named_options" in case:
+            named = outcome.get("brief", {}).get("named_options", [])
+            passed = passed and [item.casefold() for item in named] == [
+                item.casefold() for item in case["named_options"]
+            ]
         results.append(
             {
                 "id": case["id"],

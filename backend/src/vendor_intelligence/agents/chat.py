@@ -60,6 +60,10 @@ When one requirement joins separate capabilities ("SAML SSO with SCIM provisioni
 "Google login and email/password"), write one brief item per capability, so each can be
 checked on its own and one missing half does not hide the other. Keep a quantity or condition
 with the capability it belongs to.
+A deadline, a team's capacity or how much effort the buyer can spend is about the buyer, and
+vendor documentation cannot confirm it. Record it as context (the date or size) and, when the
+buyer wants less setup effort, as a preference to compare (quick start, hosted UI, SDKs), never
+as a hard constraint.
 Use concise topic headings suited to this specific decision, without a fixed
 category taxonomy. Group related answers; do not list answers chronologically.
 Interpret short answers using their preceding question and correct spelling.

@@ -166,10 +166,15 @@ own domains, 112 model calls, $3.23, 253 s, an honest abstention. It exposed:
 Run 2 (same brief, after the fixes): 65 cells over 13 requirements, 35 met / 1 unmet / 29 unknown, 104
 excerpts, 58 calls, $1.71, 152 s. WorkOS now shows SSO and SCIM separately, both met. Clerk was all
 unknown because the keyless Exa search hit its free rate limit (the run said so and guessed nothing);
-searches now retry with a growing pause. Not fixed: a "ship in six weeks" requirement is classed as
-a hard constraint though documentation cannot verify it, which blocks any recommendation; and the
-Supabase Pro "$25, within the cap" figure leaves out per-SSO-user charges because no SSO user count
-was stated. A clean run needs `EXA_API_KEY`.
+searches now retry with a growing pause. Two more fixes followed:
+- A buyer's deadline or effort ("ship in six weeks, setup effort matters") cannot be confirmed from
+  vendor documentation, so the understanding prompt (v7) records it as context plus a preference to
+  compare (quick start, hosted UI, SDKs), never a hard constraint that blocks every recommendation.
+  Checked live with three new understanding cases (deadline, joined capabilities, named vendors).
+- A price plan can carry fees the plan model cannot total (Supabase's per-SSO-user charge): the new
+  `other_charges` field makes such a plan a minimum, so its base price is never shown as the full
+  cost or as "within the cap".
+A clean run needs `EXA_API_KEY`.
 
 ### Read-only GitHub through MCP (2026-12-11)
 

@@ -60,6 +60,9 @@ class PricePlan(StrictModel):
     max_units: float | None = Field(default=None, ge=0)
     custom_quote: bool = False
     free_self_hosted: bool = False
+    # Other fees the page lists that this plan model cannot total (for example a charge per user
+    # who signs in through SSO). A plan with any is priced as "at least", never as the full cost.
+    other_charges: list[str] = Field(default_factory=list)
     passage_ids: list[str] = Field(default_factory=list)
 
 
@@ -180,6 +183,9 @@ def estimate(
         )
     if plan.free_self_hosted:
         assumptions.append("Software is free to self-host; hosting and operations are not priced.")
+        lower = True
+    if plan.other_charges:
+        assumptions.append("Not included in this total: " + "; ".join(plan.other_charges) + ".")
         lower = True
     if missing:
         assumptions.append("Cannot be computed without " + " and ".join(missing) + ".")
