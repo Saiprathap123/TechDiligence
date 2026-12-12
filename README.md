@@ -1,11 +1,31 @@
 # TechDiligence
 
-Evidence-driven technology decisions. Describe what you are building and which options you are
-weighing, and TechDiligence researches each option's own documentation, checks every claim against
-an exact excerpt, computes cost for your usage in code, and returns a reviewable report with a
-conditional recommendation or an explicit abstention.
+An agent harness around Claude for technology decisions. The model proposes: which options to
+look at, what to search, what a page says. The harness decides what is allowed to count. A claim
+stands only if it cites text the agent was actually shown and an independent verifier supports it,
+prices are computed by code, a run that stops resumes where it left off, and anything the evidence
+does not settle stays `unknown`.
+
+On top of that harness sits a product: describe what you are building and the options you are
+weighing, and TechDiligence researches each option's own documentation and returns a reviewable
+report with cited excerpts, a cost table for your usage, and a conditional recommendation or an
+explicit abstention.
 
 Built with LangGraph, FastAPI, Next.js, PostgreSQL and Claude on Amazon Bedrock.
+
+## The model proposes, the harness decides
+
+| Concern | The model | The harness guarantees | Where |
+|---|---|---|---|
+| Grounding | Reads pages, picks passages, writes findings | A finding cites only passages the agent was shown, and code copies the exact excerpt. Excerpt validity is 1.00 on the offline eval corpus | `agents/researcher.py` |
+| Truth | Proposes a verdict | An independent verifier must support it, otherwise it is `unknown`. No false `met` on the eval corpus | `agents/verifier.py`, `domain/contracts.py` |
+| Sources | Chooses what to search and fetch | Searches stay on the vendor's verified domains. Identity needs a matching name and a GitHub organization that lists the site | `tools/identity.py`, `tools/search.py` |
+| Numbers | Copies published prices | Code does all arithmetic and shows its steps. A plan the volume outgrows never fits a budget | `agents/cost.py`, `domain/pricing.py` |
+| Control flow | Decides what to research next | Code routes the graph and bounds it: step guards, no-progress rules, round limits and timeouts | `graph/`, `limits.py` |
+| Recovery | Nothing | Checkpointed in PostgreSQL. A run killed mid-way resumes there and repeats no finished research (tested) | `storage/checkpoints.py` |
+| Humans | May ask a question | Code decides who may be asked, how often and when. Answers are scope, never evidence. Every question can be skipped | `agents/ask.py` |
+| Tools | Calls what it is offered | Allowlisted tools only, a token per server, read-only GitHub. Everything a tool returns is untrusted data | `tools/mcp_registry.py`, `tools/fetch.py` |
+| Visibility | Nothing | Every call is traced with latency, tokens and cost. Frozen cases score verdicts, citations and consistency | `observability/`, `evaluation/` |
 
 ## What a run looks like
 
@@ -64,6 +84,26 @@ without verified evidence is reported as `unknown`, not guessed. The offline eva
 (four hand-labelled cases, including a page with an injected instruction and a vendor with no
 documentation) scores 1.00 on verdict accuracy, excerpt validity and consistency, with no false
 `met`. These are small, self-authored cases and show the checks work, not broad vendor accuracy.
+
+### A harder case
+
+[`backend/evals/live_cases/b2b_auth.txt`](backend/evals/live_cases/b2b_auth.txt) is a long, realistic
+brief: a 12-person B2B startup replacing its login system, comparing Clerk, Auth0, Supabase Auth,
+WorkOS and Keycloak. It has 13 requirements once joined ones are split (Google and Microsoft login,
+SAML SSO, SCIM provisioning, organizations, MFA, audit logs, EU data residency, passkeys, user
+export with password hashes, self-hosting, a six-week deadline), 50,000 monthly users, 20 SSO
+connections and a $1,500 monthly cap. Run it end to end against the live web:
+
+```powershell
+cd backend
+uv run --env-file ../.env python evals/run_live.py evals/live_cases/b2b_auth.txt
+```
+
+It takes a few minutes and costs a few dollars on Bedrock. Things the report did on this brief:
+it kept all five vendors you named, found a vendor's own statement that it offers no regional data
+residency (Clerk, `unmet`), computed WorkOS single sign-on for 20 connections at $2,500 a month
+against the $1,500 cap, and abstained from a recommendation because no candidate had verified
+support for every hard requirement.
 
 ## Using it
 
