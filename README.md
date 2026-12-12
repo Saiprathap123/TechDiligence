@@ -60,6 +60,8 @@ decides what is allowed to count. This is where each guarantee lives.
 - **Observability and evals.** Langfuse traces every model call. An offline eval harness scores frozen,
   hand-labelled cases for verdict accuracy, false `met` verdicts, citation validity and run-to-run
   consistency, and `backend/evals/run_live.py` runs a brief end to end against the live web.
+- **Where it broke.** [docs/where-it-broke.md](docs/where-it-broke.md) walks through the failures found by CI,
+  tests and live runs, their causes, the fixes and the tests that now guard them.
 - **Security.** Supabase sign-in with PostgreSQL row-level security (guests are never stored),
   owner-scoped data, secret masking in traces, and CI that runs the backend suite against real
   PostgreSQL and a Playwright browser suite.
