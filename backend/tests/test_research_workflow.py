@@ -126,9 +126,12 @@ def test_parallel_research_verification_matrix_and_review_gate():
         context = ResearchContext(Model(), Sources(), record=record)
         result = await research_graph.ainvoke({"intake": intake(), "bundles": []}, context=context)
         report = result["report"]
-        assert len(report.findings) == 2
-        assert report.findings[0].verdict == "met"
-        assert report.findings[1].verdict == "unknown"
+        # Each candidate has its requirement and the built-in cost row (no plans: unknown).
+        assert len(report.findings) == 4
+        by_cell = {(f.vendor_id, f.requirement_id): f for f in report.findings}
+        assert by_cell["v1", "r1"].verdict == "met"
+        assert by_cell["v2", "r1"].verdict == "unknown"
+        assert {by_cell["v1", "cost"].verdict, by_cell["v2", "cost"].verdict} == {"unknown"}
         assert report.review_status == "pending"
         assert report.evidence[0].supporting_excerpt == "Self-hosting is supported."
         # plan + 2x(search, fetch, read, record, finish) + 2 verify + the lead's review of the
@@ -151,7 +154,7 @@ def test_retrieval_failure_is_unknown_and_never_a_recommendation():
         context = ResearchContext(Model(), FailedSources())
         result = await research_graph.ainvoke({"intake": intake(), "bundles": []}, context=context)
         report = result["report"]
-        assert all(row.verdict == "unknown" for row in report.findings)
+        assert all(row.verdict == "unknown" for row in report.findings)  # the cost row too
         assert report.recommendation.preferred_vendor_id is None
         assert report.limitations
 
@@ -201,7 +204,11 @@ def test_verification_failure_explains_quota_and_remains_incomplete():
         assert all(row.verdict == "unknown" for row in report.findings)
         assert any("quota" in item.lower() for item in report.limitations)
         assert "sensitive raw provider body" not in report.model_dump_json()
-        assert all("quota" in row.verifier_reason.lower() for row in report.findings)
+        assert all(
+            "quota" in row.verifier_reason.lower()
+            for row in report.findings
+            if row.requirement_id != "cost"
+        )
 
     asyncio.run(run())
 
@@ -463,7 +470,8 @@ def test_duplicate_candidates_and_missing_criteria_are_repaired_not_fatal():
         )
         assert [item.name for item in result["report"].candidates] == ["Alpha", "Beta"]
         assert [item.text for item in result["report"].requirements] == [
-            "Must support self-hosting"
+            "Must support self-hosting",
+            "Published pricing for the plans that could serve the buyer, priced at their usage",
         ]
 
     asyncio.run(run())
@@ -544,7 +552,10 @@ def test_context_items_inform_the_plan_but_are_not_matrix_rows():
             {"intake": state, "bundles": []}, context=ResearchContext(Recording(), Sources())
         )
         report = result["report"]
-        assert [item.text for item in report.requirements] == ["Must support self-hosting"]
+        assert [item.text for item in report.requirements] == [
+            "Must support self-hosting",
+            "Published pricing for the plans that could serve the buyer, priced at their usage",
+        ]
         assert any("The team has 5 people." in item for item in report.context)
         assert any("residency" in item.lower() for item in report.context)
         assert seen["requirements"] == ["Must support self-hosting"]
@@ -560,7 +571,7 @@ def test_a_brief_with_only_context_still_researches_something():
         result = await research_graph.ainvoke(
             {"intake": state, "bundles": []}, context=ResearchContext(Model(), Sources())
         )
-        assert len(result["report"].requirements) == 1
+        assert len(result["report"].requirements) == 2  # the context item and the cost row
 
     asyncio.run(run())
 
@@ -688,6 +699,8 @@ def test_a_price_plan_the_verifier_rejects_is_not_used():
         report = result["report"]
         assert report.cost_estimates == []
         assert any("price plan 'Pro' was not used" in item for item in report.limitations)
+        # The reason the checker gave is kept, so a person can see why a price was set aside.
+        assert any("(Price not stated.)" in item for item in report.limitations)
 
     asyncio.run(run())
 
@@ -749,7 +762,7 @@ def test_many_priced_plans_never_overflow_the_evidence_a_finding_may_cite():
         budget = next(
             f for f in report.findings if f.vendor_id == "v1" and f.requirement_id == "r2"
         )
-        assert budget.verdict == "met" and 1 <= len(budget.evidence_ids) <= 4
+        assert budget.verdict == "met" and len(budget.evidence_ids) >= 1
         # The deciding (cheapest fitting) plan's evidence is cited first.
         cheapest = min(report.cost_estimates, key=lambda row: row.monthly_usd)
         assert budget.evidence_ids[0] == cheapest.evidence_ids[0]
@@ -1014,7 +1027,11 @@ def test_unresolved_requirements_get_a_focused_follow_up_that_resolves_them():
             context=ResearchContext(model, Sources(), record=record),
         )
         report = result["report"]
-        rows = {(f.vendor_id, f.requirement_id): f.verdict for f in report.findings}
+        rows = {
+            (f.vendor_id, f.requirement_id): f.verdict
+            for f in report.findings
+            if f.requirement_id != "cost"
+        }
         assert set(rows.values()) == {"met"} and len(rows) == 4
         assert report.follow_up_rounds == 1
         assert model.reviews == 1
@@ -1085,7 +1102,11 @@ def test_the_round_limit_stops_a_loop_that_keeps_making_progress(monkeypatch):
             {"intake": three, "bundles": []}, context=ResearchContext(model, Sources())
         )
         report = result["report"]
-        verdicts = {f.requirement_id: f.verdict for f in report.findings if f.vendor_id == "v1"}
+        verdicts = {
+            f.requirement_id: f.verdict
+            for f in report.findings
+            if f.vendor_id == "v1" and f.requirement_id != "cost"
+        }
         # Round one answers r1; the single follow-up answers one more (r2); the limit leaves r3.
         assert verdicts == {"r1": "met", "r2": "met", "r3": "unknown"}
         assert model.reviews == 1 and report.follow_up_rounds == 1
@@ -1153,7 +1174,9 @@ def test_gaps_exclude_the_computed_budget_requirement_and_candidates_without_sou
         finding("b", "r1"),
         finding("a", "r1", "met"),
     ][:3]
-    gaps = find_gaps(findings, requirements, [with_pages, without_pages], scenario)
+    gaps = find_gaps(
+        findings, requirements, [with_pages, without_pages], scenario.budget_requirement_id
+    )
     assert [(g.vendor_id, g.requirement_id) for g in gaps] == [("a", "r1")]
 
 
@@ -1193,9 +1216,14 @@ def test_the_report_carries_unknowns_sources_and_a_decision():
             {"intake": intake(), "bundles": []}, context=ResearchContext(Model(), Sources())
         )
         report = result["report"]
-        assert report.decision == "recommend"
-        assert report.conditions == []
-        assert [(u.vendor_id, u.verdict) for u in report.unknowns] == [("v2", "unknown")]
+        # The price could not be computed for either candidate, so the choice is conditional on it.
+        assert report.decision == "conditional"
+        assert [c for c in report.conditions if "Published pricing" not in c] == []
+        assert {(u.vendor_id, u.requirement_id) for u in report.unknowns} == {
+            ("v2", "r1"),
+            ("v1", "cost"),
+            ("v2", "cost"),
+        }
         assert [(s.vendor_id, s.url) for s in report.sources] == [
             ("v1", "https://example.com/docs"),
             ("v2", "https://example.com/docs"),
@@ -1246,7 +1274,7 @@ def test_an_abstention_lists_the_evidence_that_would_change_it():
         )
         report = result["report"]
         assert report.decision == "abstain"
-        assert len(report.unknowns) == 2
+        assert len(report.unknowns) == 4  # each candidate's requirement and its cost row
         points = report.recommendation.would_change
         assert [p.finding_refs for p in points] == [["v1/r1"], ["v2/r1"]]
         assert all(p.text.startswith("Verified evidence for") for p in points)
@@ -1503,3 +1531,95 @@ def test_a_model_without_native_citations_keeps_the_standard_rationale():
     report = run_with(Model())
     assert report.rationale_segments == []
     assert not any("cited explanation" in item for item in report.limitations)
+
+
+NO_CAP_BRIEF = (
+    ("Hosting", "Must support self-hosting", "constraint"),
+    ("Volume", "We expect 5,000 requests per day.", "context"),
+)
+
+
+def priced_model(seen):
+    class Priced(Model):
+        def plans_for(self, vendor_id, requirements):
+            if vendor_id == "v1":
+                return [
+                    {
+                        "name": "Pro",
+                        "base_price_usd": 29,
+                        "included_units": 100000,
+                        "driver": "requests",
+                        "overage_usd": 8,
+                        "overage_per_units": 100000,
+                        "passage_ids": ["p1:0"],
+                    }
+                ]
+            return []
+
+        async def generate(self, task, data, schema):
+            if task == "extract_usage":
+                return usage_scenario(budget_cap_usd_per_month=None, budget_requirement_id=None), {}
+            if task == "synthesize":
+                seen.append(data)
+            return await super().generate(task, data, schema)
+
+    return Priced()
+
+
+def test_price_is_researched_and_computed_even_when_the_buyer_gave_no_spending_limit():
+    seen = []
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": brief_state(*NO_CAP_BRIEF), "bundles": []},
+            context=ResearchContext(priced_model(seen), Sources()),
+        )
+        report = result["report"]
+        assert report.budget_cap_usd is None
+        # The built-in cost row stands in for a spending requirement, after the buyer's own.
+        assert [item.id for item in report.requirements] == ["r1", "cost"]
+        (row,) = report.cost_estimates
+        assert (row.vendor_id, row.plan, row.monthly_usd) == ("v1", "Pro", 33.0)
+        assert row.fits_budget == "unknown"  # there is no limit to fit under
+        cell = {(f.vendor_id, f.requirement_id): f for f in report.findings}
+        priced = cell["v1", "cost"]
+        assert priced.verdict == "met" and priced.verification_status == "supported"
+        assert "Pro" in priced.claim and "$33.00" in priced.claim and "150,000" in priced.claim
+        assert priced.evidence_ids == row.evidence_ids
+        unpriced = cell["v2", "cost"]
+        assert unpriced.verdict == "unknown" and "No published price plan" in unpriced.claim
+        # The writer is given the computed cost to weigh, and the report says it is conditional.
+        assert any(f["requirement_id"] == "cost" for f in seen[0]["findings"])
+
+    asyncio.run(run())
+
+
+def test_a_stated_spending_limit_is_the_cost_requirement_and_no_second_row_is_added():
+    class WithLimit(Model):
+        async def generate(self, task, data, schema):
+            if task == "extract_usage":
+                return usage_scenario(), {}
+            return await super().generate(task, data, schema)
+
+    async def run():
+        result = await research_graph.ainvoke(
+            {"intake": brief_state(*PRICING_BRIEF), "bundles": []},
+            context=ResearchContext(WithLimit(), Sources()),
+        )
+        assert [item.id for item in result["report"].requirements] == ["r1", "r2"]
+
+    asyncio.run(run())
+
+
+def test_a_validation_failure_names_the_field_never_its_content():
+    from pydantic import ValidationError
+
+    from vendor_intelligence.domain.contracts import Candidate
+    from vendor_intelligence.graph.state import failure_reason
+
+    try:
+        Candidate(id="x", name="n" * 500, vendor="v", query="secret buyer words")
+    except ValidationError as error:
+        text = failure_reason(error)
+    assert "name: string_too_long" in text
+    assert "secret buyer words" not in text and "nnnn" not in text

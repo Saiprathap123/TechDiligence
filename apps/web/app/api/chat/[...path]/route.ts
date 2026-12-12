@@ -12,8 +12,10 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
     const detail = request.method === "GET" && path.length === 2 && path[0] === "conversations" && uuid.test(path[1]);
     const resume = request.method === "POST" && path.length === 3 && path[0] === "conversations" &&
       uuid.test(path[1]) && path[2] === "resume";
-    if (!stream && !list && !detail && !resume) return json({ detail: "Not found" }, headers, 404);
-    const streaming = stream || resume;
+    const answer = request.method === "POST" && path.length === 3 && path[0] === "conversations" &&
+      uuid.test(path[1]) && path[2] === "answer";
+    if (!stream && !list && !detail && !resume && !answer) return json({ detail: "Not found" }, headers, 404);
+    const streaming = stream || resume || answer;
     if (streaming && !sameOrigin(request)) return json({ detail: "Origin rejected" }, headers, 403);
     const query = new URL(request.url).searchParams;
     for (const [key, value] of query) {
@@ -76,7 +78,9 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
         conversationLimit ? "This conversation reached its message or context limit. Your last message is still in the input. Start a new chat to continue." :
         status === 429 ? "Chat is busy. Please try again shortly." :
         failure.detail?.code === "nothing_to_resume" ? "There is no interrupted response to resume." :
+        failure.detail?.code === "nothing_to_answer" ? "No question is waiting for an answer any more." :
         status === 409 ? "This turn is already running or was interrupted. Start a new turn." :
+        status === 422 && answer ? "Those answers do not match the question. Reload the conversation and try again." :
         status === 422 ? "The message or conversation exceeds the supported limits. Your last message is still in the input. Shorten it or start a new chat." :
         status === 401 ? "Your account could not be verified. Please sign in again." : "Chat is unavailable. Please try later.";
       return json({ detail: message }, headers, status);

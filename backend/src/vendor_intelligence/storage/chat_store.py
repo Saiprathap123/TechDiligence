@@ -32,9 +32,12 @@ class Turn:
     replay_report: dict[str, object] | None = None
     report: Report | None = None
     resume: bool = False
+    # The person's answers to a paused run's questions, to continue it with.
+    answers: dict[str, Any] | None = None
 
 
 RESUME_INPUT = "(resume)"
+ANSWER_TASK = "answer_questions"
 
 
 class NothingToResume(Exception):
@@ -126,10 +129,14 @@ class ChatStore:
 
     @staticmethod
     def _resume_replay(
-        session: Session, owner: UUID, conversation_id: UUID, request_id: UUID
+        session: Session,
+        owner: UUID,
+        conversation_id: UUID,
+        request_id: UUID,
+        expected_input: str | None = RESUME_INPUT,
     ) -> Turn | None:
         """The answer to a resume request that was already served, or None. A request id that was
-        used for anything else is a conflict."""
+        used for anything else is a conflict. `expected_input=None` accepts any answering run."""
         existing = session.scalar(
             select(ChatRun).where(ChatRun.owner_id == owner, ChatRun.request_id == request_id)
         )
@@ -137,7 +144,11 @@ class ChatStore:
             return None
         if (
             existing.conversation_id != conversation_id
-            or existing.user_input != RESUME_INPUT
+            or (
+                existing.routing.get("task_type") != ANSWER_TASK
+                if expected_input is None
+                else existing.user_input != expected_input
+            )
             or existing.status != "completed"
         ):
             raise ChatConflict
@@ -154,9 +165,77 @@ class ChatStore:
             replay_report=existing.report,
         )
 
-    def replayed_resume(self, owner: UUID, conversation_id: UUID, request_id: UUID) -> Turn | None:
+    def replayed_resume(
+        self,
+        owner: UUID,
+        conversation_id: UUID,
+        request_id: UUID,
+        expected_input: str | None = RESUME_INPUT,
+    ) -> Turn | None:
         with Session(self.engine, expire_on_commit=False) as session, session.begin():
-            return self._resume_replay(session, owner, conversation_id, request_id)
+            return self._resume_replay(session, owner, conversation_id, request_id, expected_input)
+
+    def prepare_answer(
+        self,
+        owner: UUID,
+        conversation_id: UUID,
+        request_id: UUID,
+        routing: dict[str, str | int],
+        message: str,
+        answers: dict[str, Any],
+    ) -> Turn:
+        """A run that continues a paused one with the person's answers. Their answers join the
+        transcript only when the run finishes, so a failed attempt leaves the question open."""
+        with Session(self.engine, expire_on_commit=False) as session, session.begin():
+            replay = self._resume_replay(session, owner, conversation_id, request_id, message)
+            if replay is not None:
+                return replay
+            conversation = session.scalar(
+                select(Conversation)
+                .where(Conversation.id == conversation_id, Conversation.owner_id == owner)
+                .with_for_update()
+            )
+            if conversation is None:
+                raise ConversationNotFound
+            active = session.scalar(
+                select(ChatRun).where(
+                    ChatRun.conversation_id == conversation.id, ChatRun.status == "running"
+                )
+            )
+            if active:
+                if active.created_at > datetime.now(UTC) - timedelta(seconds=300):
+                    raise ChatConflict
+                active.status = "failed"
+                active.error_code = "interrupted"
+                session.add(ChatActivity(actor_id=owner, run_id=active.id, event_type="run.failed"))
+                session.flush()
+            messages = [ChatMessage.model_validate(item) for item in conversation.messages]
+            if not messages or messages[-1].role != "assistant":
+                raise NothingToResume
+            intake = (
+                IntakeState.model_validate(conversation.intake) if conversation.intake else None
+            )
+            run = ChatRun(
+                owner_id=owner,
+                request_id=request_id,
+                conversation_id=conversation.id,
+                user_input=message,
+                routing={**routing, "task_type": ANSWER_TASK},
+            )
+            session.add(run)
+            session.flush()
+            session.add(ChatActivity(actor_id=owner, run_id=run.id, event_type="run.started"))
+            session.flush()
+            return Turn(
+                run.id,
+                conversation.id,
+                messages,
+                run.routing,
+                intake=intake,
+                report=self._report(session, owner, conversation.id, intake),
+                resume=True,
+                answers=answers,
+            )
 
     def prepare_resume(
         self,
@@ -262,8 +341,14 @@ class ChatStore:
                 conversation = session.get(Conversation, run.conversation_id)
                 if conversation is None:
                     raise ConversationNotFound
+                answered = (
+                    [{"role": "user", "content": run.user_input}]
+                    if run.routing.get("task_type") == ANSWER_TASK
+                    else []
+                )
                 conversation.messages = [
                     *conversation.messages,
+                    *answered,
                     {"role": "assistant", "content": reply},
                 ]
                 if intake is not None:

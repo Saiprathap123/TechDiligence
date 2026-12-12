@@ -121,7 +121,7 @@ def test_review_state_survives_reload_and_replay_returns_its_original_version(cl
     assert second[-1]["intake"]["phase"] == "report_review"
     report = second[-1]["report"]
     assert report["brief_id"] == original["brief_id"]
-    assert len(report["findings"]) == 2
+    assert len(report["findings"]) == 4  # each candidate: its requirement and the cost row
     assert report["review_status"] == "pending"
     assert any(item.get("message", "").startswith("Verifier:") for item in second)
     assert second[-1]["intake"]["brief_id"] == original["brief_id"]
@@ -149,10 +149,10 @@ def test_review_state_survives_reload_and_replay_returns_its_original_version(cl
         assert session.scalar(select(Conversation)).intake["phase"] == "completed"
         runs = session.scalars(select(ChatRun)).all()
         research_run = next(item for item in runs if item.report)
-        # 17 routed calls (plan, usage extraction because the brief states a number,
-        # 2 x 5 agent steps, 2 verify, the lead's review of the one unresolved cell, synthesize,
-        # check), each recorded as started + completed.
-        assert len(research_run.steps) == 34
+        # 19 routed calls (plan, usage extraction because the brief states a number, 2 x 6 agent
+        # steps (the scripted agent also records the built-in cost row), 2 verify, the lead's review
+        # of the one unresolved cell, synthesize, check), each recorded as started + completed.
+        assert len(research_run.steps) == 38
         assert all(
             item["selected_provider"] == "synthetic"
             for item in research_run.steps

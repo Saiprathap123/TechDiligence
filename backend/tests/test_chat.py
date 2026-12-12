@@ -182,9 +182,10 @@ def test_failed_stream_is_not_completed_and_does_not_leak_errors(fake_provider, 
 
 def test_process_capacity_is_bounded_before_execution(fake_provider):
     from vendor_intelligence.api.chat import slots
+    from vendor_intelligence.limits import LIMITS
 
-    assert slots.acquire(blocking=False)
-    assert slots.acquire(blocking=False)
+    for _ in range(LIMITS.request_slots):
+        assert slots.acquire(blocking=False)
     try:
         response = TestClient(app).post(
             "/api/v1/chat/stream",
@@ -196,8 +197,8 @@ def test_process_capacity_is_bounded_before_execution(fake_provider):
         assert response.status_code == 429
         assert fake_provider.calls == 0
     finally:
-        slots.release()
-        slots.release()
+        for _ in range(LIMITS.request_slots):
+            slots.release()
 
 
 def test_invalid_bearer_does_not_fall_back_to_guest(fake_provider, monkeypatch):

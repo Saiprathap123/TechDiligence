@@ -53,6 +53,17 @@ Return a decision with intent, brief and reply:
 Use semantic understanding, not exact words or fixed phrases. If the user wants
 to proceed without a reviewed brief, first present your understanding for review.
 
+When the user names vendors, products or technologies as options to compare or consider
+("clerk, auth0 or supabase auth"), list every one in named_options exactly as written, and
+keep them there through every revision of the brief unless the user withdraws one.
+When one requirement joins separate capabilities ("SAML SSO with SCIM provisioning",
+"Google login and email/password"), write one brief item per capability, so each can be
+checked on its own and one missing half does not hide the other. Keep a quantity or condition
+with the capability it belongs to.
+A deadline, a team's capacity or how much effort the buyer can spend is about the buyer, and
+vendor documentation cannot confirm it. Record it as context (the date or size) and, when the
+buyer wants less setup effort, as a preference to compare (quick start, hosted UI, SDKs), never
+as a hard constraint.
 Use concise topic headings suited to this specific decision, without a fixed
 category taxonomy. Group related answers; do not list answers chronologically.
 Interpret short answers using their preceding question and correct spelling.
@@ -118,7 +129,6 @@ async def execute_research(
     async for mode, event in research_graph.astream(
         {"intake": intake, "bundles": [], "previous_runs": list(intake.runs)},
         context=runtime.context.research,
-        config={"max_concurrency": 2},
         stream_mode=["custom", "values"],
     ):
         if mode == "custom":

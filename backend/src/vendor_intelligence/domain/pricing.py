@@ -33,7 +33,7 @@ class Quantity(StrictModel):
 
 
 class UsageScenario(StrictModel):
-    quantities: list[Quantity] = Field(max_length=6)
+    quantities: list[Quantity]
     seats: int | None = Field(description="Number of people who need access, if stated.")
     budget_cap_usd_per_month: float | None = Field(
         description="The buyer's stated monthly spending limit in US dollars, if any."
@@ -60,17 +60,20 @@ class PricePlan(StrictModel):
     max_units: float | None = Field(default=None, ge=0)
     custom_quote: bool = False
     free_self_hosted: bool = False
-    passage_ids: list[str] = Field(default_factory=list, max_length=6)
+    # Other fees the page lists that this plan model cannot total (for example a charge per user
+    # who signs in through SSO). A plan with any is priced as "at least", never as the full cost.
+    other_charges: list[str] = Field(default_factory=list)
+    passage_ids: list[str] = Field(default_factory=list)
 
 
 class PlanCheck(StrictModel):
     plan: str = Field(max_length=80)
     supported: bool = Field(description="Is every recorded number and flag stated by the sources?")
-    reason: str = Field(min_length=1, max_length=200)
+    reason: str = Field(min_length=1)
 
 
 class PlanChecks(StrictModel):
-    checks: list[PlanCheck] = Field(max_length=10)
+    checks: list[PlanCheck]
 
 
 def monthly_quantities(scenario: UsageScenario) -> tuple[dict[str, float], dict[str, str]]:
@@ -112,7 +115,9 @@ def estimate(
     def finish(status: str, monthly: float | None, lower: bool) -> CostEstimate:
         cap = scenario.budget_cap_usd_per_month
         fits = "unknown"
-        if cap is not None and monthly is not None:
+        if status == "over_plan_limit":
+            fits = "no"  # the plan cannot serve this volume at any price
+        elif cap is not None and monthly is not None:
             if lower:
                 fits = "no" if monthly > cap else "unknown"
             else:
@@ -179,6 +184,9 @@ def estimate(
     if plan.free_self_hosted:
         assumptions.append("Software is free to self-host; hosting and operations are not priced.")
         lower = True
+    if plan.other_charges:
+        assumptions.append("Not included in this total: " + "; ".join(plan.other_charges) + ".")
+        lower = True
     if missing:
         assumptions.append("Cannot be computed without " + " and ".join(missing) + ".")
         return finish("needs_input", None, False)
@@ -205,23 +213,55 @@ def budget_verdict(
             f"volume, within the ${cap:,.0f} cap.",
         )
     exceeds = [item for item in estimates if item.fits_budget == "no"]
+    # A plan the volume outgrows has no price to compare; it is set aside, not counted as dear.
+    too_dear = [item for item in exceeds if item.status != "over_plan_limit"]
+    outgrown = [item for item in exceeds if item.status == "over_plan_limit"]
     open_ended = [item for item in estimates if item.fits_budget == "unknown"]
-    if len(exceeds) >= 2 and not open_ended:
-        cheapest = min(exceeds, key=lambda item: item.monthly_usd or 0)
+    if len(too_dear) >= 2 and not open_ended:
+        cheapest = min(too_dear, key=lambda item: item.monthly_usd or 0)
+        note = f"; {len(outgrown)} plan(s) cannot serve this volume" if outgrown else ""
         return (
             "unmet",
-            f"Every priced plan found exceeds ${cap:,.0f} per month at the stated volume; "
-            f"the cheapest, {cheapest.plan}, is at least ${cheapest.monthly_usd:,.2f}.",
+            f"Every plan that can serve the stated volume exceeds ${cap:,.0f} per month; "
+            f"the cheapest, {cheapest.plan}, is at least ${cheapest.monthly_usd:,.2f}{note}.",
         )
     reasons = []
-    if exceeds:
-        reasons.append(f"{len(exceeds)} priced plan(s) exceed the cap")
+    if too_dear:
+        reasons.append(f"{len(too_dear)} priced plan(s) exceed the cap")
+    if outgrown:
+        reasons.append(f"{len(outgrown)} plan(s) cannot serve this volume")
     if open_ended:
         reasons.append(
             f"{len(open_ended)} option(s) cannot be priced (self-hosting, custom quote or "
             "missing inputs)"
         )
     return "unknown", "Not resolved: " + "; ".join(reasons or ["too few priced plans"]) + "."
+
+
+def price_verdict(
+    estimates: list[CostEstimate], usage: str
+) -> tuple[Literal["met", "unknown"], str]:
+    """The cost finding when the buyer gave no spending limit: what the cheapest plan that could be
+    priced costs at their usage. It states a computed price (met), or why none could be priced
+    (unknown). It never ranks vendors or invents a price."""
+    priced = [item for item in estimates if item.monthly_usd is not None]
+    if priced:
+        best = min(priced, key=lambda item: item.monthly_usd or 0)
+        bound = "at least" if best.is_lower_bound else "about"
+        return (
+            "met",
+            f"The cheapest plan that could be priced, {best.plan}, is computed at {bound} "
+            f"${best.monthly_usd:,.2f} per month for {usage}.",
+        )
+    if not estimates:
+        return "unknown", "No published price plan could be verified against official sources."
+    reasons = {
+        "custom_quote": "priced only by quote",
+        "needs_input": "needs usage numbers that were not stated",
+        "over_plan_limit": "over the plan's limit",
+    }
+    why = "; ".join(sorted({reasons.get(item.status, item.status) for item in estimates}))
+    return "unknown", f"No plan could be priced for {usage}: {why}."
 
 
 def plan_from_arguments(arguments: dict[str, Any]) -> PricePlan:

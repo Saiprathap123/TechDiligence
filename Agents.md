@@ -55,7 +55,9 @@ langgraph 1.2.x. Patterns to use:
   tool node with a conditional edge back to the model. Nodes may call provider SDKs
   directly.
 - Checkpointer for durable state (`langgraph-checkpoint-postgres`, not yet installed),
-  `thread_id` per run, `interrupt()` + `Command(resume=...)` for human acceptance.
+  `thread_id` per run, `interrupt()` + `Command(resume=...)` for human acceptance and for questions
+  a run asks mid-job (`agents/ask.py`). Human answers are scope and context, never vendor evidence;
+  every question can be skipped; guests (no checkpointer) are never asked.
 - Stream real events with `get_stream_writer` and `stream_mode="custom"`.
 - Nodes re-run from the top on retry or resume: keep side effects idempotent.
 - Check the docs before using an API; some features are version-gated.
@@ -111,8 +113,10 @@ A config-driven router across models/providers comes later; when it exists, reco
 routing decision before each call and make fallbacks explicit, never silent.
 
 ## MCP
-Use the official SDK. Exa search is consumed as an MCP client today. An internal
-vendor/evidence MCP server comes later. Servers accept only tokens issued for
+Use the official SDK. Exa search and GitHub (read-only, allowlisted tools, own token) are consumed as
+an MCP client today; more servers are added in `MCP_SERVERS_JSON`, read-only, each with an allowlist.
+Writing to another app is not built; when it is, every write needs the human's approval of the exact
+payload. An internal vendor/evidence MCP server comes later. Servers accept only tokens issued for
 themselves and never forward client tokens upstream.
 
 ## Observability

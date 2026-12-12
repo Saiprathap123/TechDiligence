@@ -30,7 +30,9 @@ from vendor_intelligence.domain.pricing import (
     PricePlan,
     UsageScenario,
 )
+from vendor_intelligence.domain.questions import Question
 from vendor_intelligence.domain.session import RunSummary
+from vendor_intelligence.limits import LIMITS
 from vendor_intelligence.providers.errors import (
     BAD_REQUEST_ERRORS,
     QUOTA_ERRORS,
@@ -81,7 +83,13 @@ def failure_reason(error: Exception) -> str:
         return "The model call timed out; no verified result was obtained."
     if isinstance(error, ModelRefusal):
         return "The model declined this request; no verified result was obtained."
-    if isinstance(error, (*BAD_REQUEST_ERRORS, ValidationError)):
+    if isinstance(error, ValidationError):
+        found = "; ".join(
+            f"{'.'.join(str(part) for part in item['loc'])}: {item['type']}"
+            for item in error.errors()[:3]
+        )
+        return f"The model response failed structured-output validation ({found})."
+    if isinstance(error, BAD_REQUEST_ERRORS):
         return "The model response failed structured-output validation."
     if isinstance(error, ValueError):
         return "The execution budget or model-output validation prevented completion."
@@ -94,10 +102,15 @@ class ResearchContext:
     sources: SourceProvider = field(default_factory=ResearchSources)
     record: Callable[[dict[str, Any]], Awaitable[None]] = _no_record
     owner: UUID | None = None
+    # Whether this run may pause to ask the person something. Only a signed-in run can: a pause
+    # needs saved state to continue from, and a guest's run keeps none.
+    can_ask: bool = False
     calls: int = 0
     usage: dict[str, int] = field(default_factory=dict)
     cost_usd: float = 0.0
-    semaphore: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(2))
+    semaphore: asyncio.Semaphore = field(
+        default_factory=lambda: asyncio.Semaphore(LIMITS.model_concurrency)
+    )
     quota_exhausted: bool = False
     # Each researcher's working state by candidate id, so a failed or timed-out researcher's
     # partial findings can still be recovered by its error handler.
@@ -241,6 +254,7 @@ class Bundle:
     limitations: list[str]
     notes: list[str] = field(default_factory=list)
     plans: list[tuple[PricePlan, list[str]]] = field(default_factory=list)
+    questions: list[Question] = field(default_factory=list)
 
 
 def merge_bundles(left: list[Bundle], right: list[Bundle]) -> list[Bundle]:
@@ -270,6 +284,12 @@ class ResearchState(TypedDict, total=False):
     follow_ups: list[FollowUp]
     round: int
     focus: dict[str, str]
+    # The requirement whose finding code computes from verified prices instead of a researcher
+    # recording it: the buyer's spending limit when they gave one, else the built-in cost row.
+    computed_requirement_id: str | None
+    # Questions already put to the person (normalised text) and the pauses so far.
+    asked: list[str]
+    ask_rounds: int
 
 
 def stage(message: str) -> None:

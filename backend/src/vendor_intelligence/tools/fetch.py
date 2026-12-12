@@ -19,7 +19,7 @@ from vendor_intelligence.tools.hosts import url_is_official
 USER_AGENT = "TechDiligenceResearch/0.1"
 
 
-MAX_BYTES = 2_000_000
+MAX_BYTES = 25_000_000  # a security guard; the pricing pages that matter exceed 2 MB
 REDIRECT_STATUSES = (301, 302, 303, 307, 308)
 MAX_REDIRECTS = 3
 
@@ -83,15 +83,20 @@ def visible_text(html: str) -> str:
     return " ".join(" ".join(parser.primary_parts or parser.parts).split())
 
 
-def inflate(body: bytes, limit: int) -> bytes:
-    """Decompress gzip within the same byte limit as an uncompressed page."""
+def inflate(body: bytes, limit: int, truncated: list[bool] | None = None) -> bytes:
+    """Decompress gzip within the same byte limit as an uncompressed page. Past the limit the
+    start of the page is kept and `truncated` is set, when the caller can say so; otherwise it is
+    refused."""
     decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
     try:
         content = decoder.decompress(body, limit + 1)
     except zlib.error:
         raise ValueError("Invalid compressed response") from None
     if len(content) > limit or decoder.unconsumed_tail:
-        raise ValueError("Page exceeds retrieval limit")
+        if truncated is None:
+            raise ValueError("Page exceeds retrieval limit")
+        truncated.append(True)
+        content = content[:limit]
     return content
 
 
@@ -100,7 +105,10 @@ def request(
     limit: int = MAX_BYTES,
     accept: str = "text/html,text/plain,text/markdown",
     allow_query: bool = False,
+    truncated: list[bool] | None = None,
 ) -> tuple[int, str, bytes]:
+    """One pinned GET. With `truncated` given, a page over `limit` bytes is cut there and the list
+    is appended to, so the caller can read what fits; without it such a page is refused."""
     deadline = time.monotonic() + float(LIMITS.page_timeout_seconds)
     host, address, path = public_target(url, True) if allow_query else public_target(url)
 
@@ -146,10 +154,14 @@ def request(
             chunk = response.read1(min(16384, limit + 1 - len(body)))
             body.extend(chunk)
             if len(body) > limit:
-                raise ValueError("Page exceeds retrieval limit")
+                if truncated is None:
+                    raise ValueError("Page exceeds retrieval limit")
+                truncated.append(True)
+                del body[limit:]
+                break
             if not chunk:
                 break
-        content = inflate(bytes(body), limit) if encoding == "gzip" else bytes(body)
+        content = inflate(bytes(body), limit, truncated) if encoding == "gzip" else bytes(body)
         return response.status, response.getheader("Content-Type", ""), content
     finally:
         connection.close()
@@ -162,6 +174,7 @@ class Page:
     text: str
     content_hash: str
     source_type: SourceType
+    truncated: bool = False  # only the start of a very large page was read
 
 
 def _robots(url: str, domain: str | None) -> tuple[int, bytes]:
@@ -179,7 +192,7 @@ def _robots(url: str, domain: str | None) -> tuple[int, bytes]:
 
 
 def fetch_document(
-    url: str, official_domain: str | None = None
+    url: str, official_domain: str | None = None, truncated: list[bool] | None = None
 ) -> tuple[str, str, bytes, str]:
     """Robots-checked public GET: (text, content type, raw bytes, final URL).
 
@@ -206,7 +219,7 @@ def fetch_document(
             elif status != 404:
                 raise ValueError("Robots policy could not be checked")
             checked.add(origin)
-        status, content_type, raw = request(current)
+        status, content_type, raw = request(current, truncated=truncated)
         if status in REDIRECT_STATUSES:
             target = urljoin(current, content_type)
             if not official_domain or not url_is_official(target, official_domain):
@@ -223,7 +236,8 @@ def fetch_document(
 
 
 def fetch_page(url: str, official_domain: str | None) -> Page:
-    text, content_type, raw, final = fetch_document(url, official_domain)
+    cut: list[bool] = []
+    text, content_type, raw, final = fetch_document(url, official_domain, cut)
     parsed = urlsplit(final)
     if content_type.startswith("text/html"):
         text = visible_text(text)
@@ -234,4 +248,4 @@ def fetch_page(url: str, official_domain: str | None) -> Page:
         source_type = "official_documentation"
     elif parsed.hostname in ("reddit.com", "www.reddit.com", "news.ycombinator.com"):
         source_type = "community"
-    return Page(final, text, hashlib.sha256(raw).hexdigest(), source_type)
+    return Page(final, text, hashlib.sha256(raw).hexdigest(), source_type, truncated=bool(cut))

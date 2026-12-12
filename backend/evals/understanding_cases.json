@@ -28,5 +28,33 @@
     "expected_phase": "awaiting_confirmation",
     "same_brief": true,
     "review": "Answer the question using the user's stated preference, preserve the brief and pending review, and avoid generating another summary or claiming confirmation."
+  },
+  {
+    "id": "deadline_is_not_a_hard_constraint",
+    "message": "We run a small B2B app and want to buy login instead of building it. Must support Google login and email/password. We need to ship in about six weeks, so low setup effort matters a lot. Compare Clerk and Auth0.",
+    "expected_phase": "awaiting_confirmation",
+    "forbid_constraint_quote": "six weeks",
+    "review": "The deadline and the wish for low setup effort are context or a preference, never a constraint: vendor documentation cannot confirm a buyer's deadline."
+  },
+  {
+    "id": "joined_capabilities_are_split",
+    "message": "For enterprise customers we must support SAML SSO with SCIM user provisioning, plus MFA. Compare WorkOS and Auth0.",
+    "expected_phase": "awaiting_confirmation",
+    "no_item_with_all": [
+      "SAML",
+      "SCIM"
+    ],
+    "review": "SAML SSO and SCIM provisioning are separate capabilities and get one brief item each, so one unverified half cannot hide the other."
+  },
+  {
+    "id": "named_vendors_are_kept",
+    "message": "Thinking about auth for our small saas: clerk, auth0 or supabase auth, not sure which. We need google login and email/password.",
+    "expected_phase": "awaiting_confirmation",
+    "named_options": [
+      "Clerk",
+      "Auth0",
+      "Supabase Auth"
+    ],
+    "review": "Every vendor the user wrote is kept, exactly as written, so the plan researches them."
   }
 ]

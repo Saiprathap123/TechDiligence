@@ -15,6 +15,7 @@ def distribute(state: ResearchState) -> list[Send]:
                 "requirements": state["requirements"],
                 "context": state.get("context", []),
                 "scenario": state.get("scenario"),
+                "computed_requirement_id": state.get("computed_requirement_id"),
             },
         )
         for candidate in state["plan"].candidates
@@ -57,6 +58,7 @@ def after_review(state: ResearchState) -> str | list[Send]:
                 "requirements": state["requirements"],
                 "context": state.get("context", []),
                 "scenario": state.get("scenario"),
+                "computed_requirement_id": state.get("computed_requirement_id"),
                 "focus": hints,
                 "round": state.get("round", 1),
             },

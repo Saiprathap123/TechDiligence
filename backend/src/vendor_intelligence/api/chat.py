@@ -13,6 +13,7 @@ import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
+from langgraph.types import Command
 from sqlalchemy import Engine
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
@@ -26,9 +27,21 @@ from vendor_intelligence.agents.chat import (
 )
 from vendor_intelligence.agents.prompts import PROMPT_VERSION as RESEARCH_PROMPT_VERSION
 from vendor_intelligence.api.auth import bearer, current_user
-from vendor_intelligence.domain.chat_contracts import ChatMessage, ChatRequest, ResumeRequest
+from vendor_intelligence.domain.chat_contracts import (
+    AnswerRequest,
+    ChatMessage,
+    ChatRequest,
+    ResumeRequest,
+)
 from vendor_intelligence.domain.followup import trusted_report
 from vendor_intelligence.domain.intake import IntakeState, read_guest_state, sign_guest_state
+from vendor_intelligence.domain.questions import (
+    Question,
+    answer_message,
+    check_answers,
+    question_message,
+)
+from vendor_intelligence.graph.paused import hold, release
 from vendor_intelligence.graph.state import ResearchContext, ResearchModel
 from vendor_intelligence.limits import LIMITS
 from vendor_intelligence.observability.tracing import trace_turn
@@ -46,7 +59,7 @@ from vendor_intelligence.storage.database import get_engine
 from vendor_intelligence.tools.search import ResearchSources
 
 router = APIRouter(prefix="/api/v1/chat", tags=["agent chat"])
-slots = threading.BoundedSemaphore(2)
+slots = threading.BoundedSemaphore(LIMITS.request_slots)
 logger = logging.getLogger(__name__)
 
 
@@ -123,17 +136,29 @@ def history(
     }
 
 
-async def has_pending_work(engine: Engine, conversation_id: UUID) -> bool:
-    """Whether the conversation's thread stopped with steps still to run. Tables that cannot be
-    read mean there is nothing we can resume, not that the request failed."""
+async def thread_state(engine: Engine, conversation_id: UUID) -> tuple[bool, list[Question]]:
+    """Whether the conversation's thread stopped with steps still to run, and the questions it is
+    waiting on. Tables that cannot be read mean there is nothing we can continue, not that the
+    request failed."""
     try:
         async with open_checkpointer(engine) as saver:
             graph = build_chat_graph(saver)
             state = await graph.aget_state(thread_config(conversation_id))
-        return bool(state.next)
+        asked = [
+            Question.model_validate(item)
+            for task in state.tasks
+            for waiting in task.interrupts
+            if isinstance(waiting.value, dict)
+            for item in waiting.value.get("questions", [])
+        ]
+        return bool(state.next), asked
     except Exception:
         logger.error(json.dumps({"event": "checkpoint_unreadable"}))
-        return False
+        return False, []
+
+
+async def has_pending_work(engine: Engine, conversation_id: UUID) -> bool:
+    return (await thread_state(engine, conversation_id))[0]
 
 
 @router.get("/conversations/{conversation_id}")
@@ -145,13 +170,80 @@ async def conversation(
     data = await run_in_threadpool(ChatStore(engine).conversation, user, conversation_id)
     # A turn can be continued when the user's message has no reply, nothing is still running, and
     # the saved thread has steps left. The check reads the checkpoint only when it could matter.
-    data["resumable"] = bool(
-        data["awaiting_reply"]
-        and data["last_run_status"] != "completed"
-        and not data["last_run_active"]
-        and await has_pending_work(engine, conversation_id)
-    )
+    data["resumable"] = False
+    data["pending_questions"] = []
+    if not data["last_run_active"]:
+        pending, asked = await thread_state(engine, conversation_id)
+        data["pending_questions"] = [item.model_dump(mode="json") for item in asked]
+        data["resumable"] = bool(
+            data["awaiting_reply"] and data["last_run_status"] != "completed" and pending
+        )
     return data
+
+
+@router.post("/conversations/{conversation_id}/answer")
+async def answer(
+    conversation_id: UUID,
+    request: AnswerRequest,
+    provider: Annotated[ChatProvider, Depends(get_provider)],
+    owner: Annotated[UUID | None, Depends(optional_owner)],
+    sources: Annotated[ResearchSources, Depends(get_sources)],
+) -> StreamingResponse:
+    """Answer the questions a paused run asked. The same run continues from where it stopped."""
+    user = authenticated(owner)
+    if not slots.acquire(blocking=False):
+        raise HTTPException(429, "Chat capacity is busy; try again shortly")
+    try:
+        engine = get_engine()
+        store = ChatStore(engine)
+        routing: dict[str, str | int] = {
+            "task_type": "answer_questions",
+            "selected_provider": provider.provider_name,
+            "selected_model": provider.model,
+            "reason": "Continue a paused run with the buyer's answers",
+            "expected_capability": "structured understanding and conversational intent",
+            "budget_class": "free_quota",
+            "max_output_tokens": "provider_default",
+            "timeout_seconds": LIMITS.timeout_seconds,
+            "prompt_version": PROMPT_VERSION,
+            "policy_version": "chat-routing-v1",
+        }
+        await run_in_threadpool(store.conversation, user, conversation_id)
+        # A request that was already answered is answered again, whatever the thread says now.
+        turn = await run_in_threadpool(
+            store.replayed_resume, user, conversation_id, request.request_id, None
+        )
+        if turn is None:
+            _, asked = await thread_state(engine, conversation_id)
+            if not asked:
+                raise NothingToResume
+            check_answers(asked, request.answers)
+            turn = await run_in_threadpool(
+                store.prepare_answer,
+                user,
+                conversation_id,
+                request.request_id,
+                routing,
+                # The transcript line comes from what was asked, never from client text.
+                answer_message(asked, request.answers),
+                {"answers": {key: item.model_dump() for key, item in request.answers.items()}},
+            )
+    except NothingToResume:
+        slots.release()
+        raise HTTPException(
+            409,
+            detail={"code": "nothing_to_answer", "message": "No question is waiting for an answer"},
+        ) from None
+    except ValueError:
+        slots.release()
+        raise HTTPException(422, "The answers do not match the questions asked") from None
+    except (ChatConflict, IntegrityError):
+        slots.release()
+        raise HTTPException(409, "Request conflicts with an existing or active turn") from None
+    except BaseException:
+        slots.release()
+        raise
+    return respond(turn, provider, user, sources, store, engine)
 
 
 @router.post("/conversations/{conversation_id}/resume")
@@ -281,9 +373,18 @@ def respond(
             if store is not None and owner is not None:
                 await run_in_threadpool(store.record_step, owner, turn.run_id, entry)
 
+        # A run can pause to ask only when its state is saved: signed-in chats with a thread.
+        saved = engine is not None and store is not None and owner is not None
         context = ResearchContext(
-            cast(ResearchModel, provider), sources, record=record, owner=owner
+            cast(ResearchModel, provider),
+            sources,
+            record=record,
+            owner=owner,
+            can_ask=LIMITS.ask_enabled and saved and turn.conversation_id is not None,
         )
+        asked: list[Question] = []
+        if turn.answers is not None and turn.conversation_id is not None:
+            release(turn.conversation_id, context)
         try:
             logger.info(
                 json.dumps(
@@ -325,9 +426,15 @@ def respond(
                         owner,
                         turn.run_id,
                         provider.model,
-                        name="chat.resume" if turn.resume else "chat.turn",
+                        name="chat.answer"
+                        if turn.answers is not None
+                        else "chat.resume"
+                        if turn.resume
+                        else "chat.turn",
                         user_input=turn.messages[-1].content
                         if turn.messages and not turn.resume
+                        else "(answer)"
+                        if turn.answers is not None
                         else "(resume)",
                         conversation_id=turn.conversation_id,
                         version=f"{PROMPT_VERSION}+{RESEARCH_PROMPT_VERSION}",
@@ -354,7 +461,9 @@ def respond(
                                     "durability": "sync",
                                 }
                             events = graph.astream(
-                                None
+                                Command(resume=turn.answers)
+                                if turn.answers is not None
+                                else None
                                 if turn.resume
                                 else {
                                     "messages": turn.messages,
@@ -364,10 +473,22 @@ def respond(
                                     "followup": False,
                                 },
                                 context=ChatContext(provider, context),
-                                stream_mode="custom",
+                                stream_mode=["custom", "updates"],
                                 **options,
                             )
-                            async for event in events:
+                            async for mode, event in events:
+                                if mode == "updates":
+                                    # The run stopped to ask the person something.
+                                    for waiting in (
+                                        event.get("__interrupt__", ())
+                                        if isinstance(event, dict)
+                                        else ()
+                                    ):
+                                        asked.extend(
+                                            Question.model_validate(item)
+                                            for item in waiting.value.get("questions", [])
+                                        )
+                                    continue
                                 if event.get("type") == "intake":
                                     outcome = IntakeState.model_validate(event["state"])
                                     continue
@@ -381,6 +502,20 @@ def respond(
                                         usage[key] = usage.get(key, 0) + value
                                     spent += event.get("cost_usd") or 0.0
                                 yield encode_event(event)
+                            if asked:
+                                if turn.conversation_id is not None:
+                                    hold(turn.conversation_id, context)
+                                text = question_message(asked)
+                                reply += text
+                                yield encode_event({"type": "delta", "text": text})
+                                yield encode_event(
+                                    {
+                                        "type": "question",
+                                        "questions": [
+                                            item.model_dump(mode="json") for item in asked
+                                        ],
+                                    }
+                                )
                     finally:
                         if turn_trace is not None:
                             turn_trace.finish(output=reply, **run_summary())
@@ -429,6 +564,7 @@ def respond(
                     "intake": outcome.model_dump(mode="json") if outcome else None,
                     "state_token": token,
                     "report": report,
+                    "awaiting_input": bool(asked),
                 }
             )
         except TIMEOUT_ERRORS:

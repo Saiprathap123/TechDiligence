@@ -42,8 +42,8 @@ class Criterion(StrictModel):
 
 
 class ResearchPlan(StrictModel):
-    candidates: list[Candidate] = Field(min_length=2, max_length=5)
-    criteria: list[Criterion] = Field(min_length=1, max_length=10)
+    candidates: list[Candidate] = Field(min_length=2)
+    criteria: list[Criterion] = Field(min_length=1)
 
 
 SourceType = Literal["official_documentation", "independent", "community"]
@@ -65,11 +65,11 @@ class ProposedFinding(StrictModel):
     requirement_id: str = Field(max_length=40)
     claim: str = Field(min_length=1, max_length=350)
     verdict: Literal["met", "unmet", "unknown", "conflicting"]
-    evidence_ids: list[str] = Field(max_length=4)
+    evidence_ids: list[str]
 
 
 class ResearchFindings(StrictModel):
-    findings: list[ProposedFinding] = Field(max_length=10)
+    findings: list[ProposedFinding]
 
 
 class Quotation(StrictModel):
@@ -80,11 +80,11 @@ class DraftFinding(StrictModel):
     requirement_id: str = Field(max_length=40)
     claim: str = Field(min_length=1, max_length=350)
     verdict: Literal["met", "unmet", "unknown", "conflicting"]
-    quotes: list[Quotation] = Field(max_length=4)
+    quotes: list[Quotation]
 
 
 class ResearchDraft(StrictModel):
-    findings: list[DraftFinding] = Field(max_length=10)
+    findings: list[DraftFinding]
 
 
 class Verification(StrictModel):
@@ -94,7 +94,7 @@ class Verification(StrictModel):
         description="Does the evidence justify the verdict for the FULL buyer requirement, "
         "including every conjunction, scope condition and unit?"
     )
-    reason: str = Field(min_length=1, max_length=350)
+    reason: str = Field(min_length=1)
 
     @property
     def supported(self) -> bool:
@@ -102,7 +102,7 @@ class Verification(StrictModel):
 
 
 class Verifications(StrictModel):
-    checks: list[Verification] = Field(max_length=10)
+    checks: list[Verification]
 
 
 class Finding(ProposedFinding):
@@ -167,7 +167,7 @@ class SourceRef(StrictModel):
 
 class SynthesisCheck(StrictModel):
     # The reason comes first so the model works it out before it commits to the verdict.
-    reason: str = Field(min_length=1, max_length=350)
+    reason: str = Field(min_length=1)
     faithful: bool
 
 
@@ -182,11 +182,11 @@ class FollowUp(StrictModel):
         description="For retry: a concrete new source or search angle, different from what "
         "was already tried. Empty when accepting unknown.",
     )
-    reason: str = Field(min_length=1, max_length=200)
+    reason: str = Field(min_length=1)
 
 
 class GapReview(StrictModel):
-    decisions: list[FollowUp] = Field(max_length=40)
+    decisions: list[FollowUp]
 
 
 class CostEstimate(StrictModel):

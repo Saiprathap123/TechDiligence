@@ -148,6 +148,150 @@ The checkpointed thread can now be continued by the user.
   wording. The old hard cap of 5,000 recorded steps per run is removed (2026-12-10); run length is
   bounded by the step budgets and loop limits, not by how many routing records are kept.
 
+### Live stress test: five vendors, thirteen requirements (2026-12-12)
+
+`backend/evals/run_live.py` runs a plain-English brief through understanding and research with the
+real model and live web, no sign-in or database. Case: `evals/live_cases/b2b_auth.txt` (Clerk, Auth0,
+Supabase Auth, WorkOS, Keycloak; 50,000 MAU, 20 SSO connections, EU residency, a $1,500 cap).
+Run 1 (Bedrock Sonnet 5.5): 55 cells, 34 met / 1 unmet / 20 unknown, 127 excerpts from the vendors'
+own domains, 112 model calls, $3.23, 253 s, an honest abstention. It exposed:
+- A false "met" on the budget: Auth0's Free plan was "$0 within the cap" while the same table marked
+  it over its plan limit at this volume. Fixed: a plan the volume outgrows never fits, and the unmet
+  wording separates "too dear" from "cannot serve this volume".
+- WorkOS "SAML SSO with SCIM" came back unknown: the verifier rightly refused one half to cover both.
+  Fixed in the understanding prompt (v6): joined capabilities become one item each.
+- Clerk's price check failed structured-output validation with no hint why. Likely a long explanation
+  over a 200-character cap; the caps on model-written explanations are removed and the failure now
+  names the field (never the content). Price plans set aside now show the checker's reason.
+Run 2 (same brief, after the fixes): 65 cells over 13 requirements, 35 met / 1 unmet / 29 unknown, 104
+excerpts, 58 calls, $1.71, 152 s. WorkOS now shows SSO and SCIM separately, both met. Clerk was all
+unknown because the keyless Exa search hit its free rate limit (the run said so and guessed nothing);
+searches now retry with a growing pause. Two more fixes followed:
+- A buyer's deadline or effort ("ship in six weeks, setup effort matters") cannot be confirmed from
+  vendor documentation, so the understanding prompt (v7) records it as context plus a preference to
+  compare (quick start, hosted UI, SDKs), never a hard constraint that blocks every recommendation.
+  Checked live with three new understanding cases (deadline, joined capabilities, named vendors).
+- A price plan can carry fees the plan model cannot total (Supabase's per-SSO-user charge): the new
+  `other_charges` field makes such a plan a minimum, so its base price is never shown as the full
+  cost or as "within the cap".
+A clean run needs `EXA_API_KEY`.
+
+### Read-only GitHub through MCP (2026-12-11)
+
+Adopt: GitHub's own MCP server (`https://api.githubcopilot.com/mcp/`, Bearer token, `X-MCP-Readonly`
+and `X-MCP-Toolsets` headers, per its README and remote-server doc) through the official `mcp` SDK we
+already use for Exa; nothing custom on the protocol side. The tool names and arguments in the README
+were read partly from a summary, so they are checked against the live `tools/list` at run time and by
+`backend/spikes/github_mcp_live.py`; not yet run live (no token on this machine when it was built).
+- `tools/mcp_registry.py`: servers from config (`GITHUB_MCP_TOKEN`, `MCP_SERVERS_JSON`), https only,
+  a server without its token is left out. A tool is offered and callable only if it is on the server's
+  allowlist (GitHub: file contents, releases, tags, commits, issues, repository search). No write tool
+  can be reached, whatever the server offers. Own token only; no redirects; 40 s and 2 MB per call.
+- `tools/github.py`: a result becomes a page in the researcher's workspace (so findings cite exact
+  passages) at its github.com address. It is official only when the repository's owner is the GitHub
+  organization verified for that vendor (the one whose listed website matched its official domain; now
+  kept by `verify_identity`); anything else is community and cannot establish security, pricing or
+  contract facts. Search results never speak for a vendor.
+- The researcher is told the verified organization(s) and when to use the tools (lock-in: license,
+  release cadence, activity, export paths). Offered only when the server is configured.
+- Tests use an in-process stand-in server. Not tested: the real server, its auth scopes, rate limits.
+- Next, when wanted: other read servers in `MCP_SERVERS_JSON`; writing results out (Notion, Linear,
+  Slack, GitHub issues) through the same approval card as the questions.
+
+### Cost without a spending limit, named vendors, product domains (2026-12-10)
+
+Found by validating a real run (Clerk, Auth0, Supabase Auth; Bedrock, $0.58, 114 s):
+- The brief dropped the three names, so the lead chose Auth0 and Firebase. Fix: `Brief.named_options`
+  (names copied from the user's own words, anything else dropped), the plan prompt, and `honour_named`
+  in code: two or more named options are the comparison.
+- Auth0 found no official docs because its company was set to "Okta" and only `okta.com` was trusted.
+  Fix: the product name and the company are each verified and every domain that passes is trusted
+  (`ResearchSources.known_as`, `official_domains`); search runs once per domain, fetch uses the
+  domain the page belongs to.
+- Pages over the size limit are read up to it and the report says so (`Page.truncated`), instead of
+  being refused. Not built: reading a page in sections.
+- Price was never researched or computed: pricing was brief "context", and the cost step returned at
+  once unless the buyer gave a hard monthly cap, so a price-sensitive buyer with no cap got no cost
+  comparison, and the recommendation ignored price. Fix: a built-in requirement `cost` ("published
+  pricing ... priced at their usage") is added whenever the buyer gave no spending limit; researchers
+  always record price plans; `price()` always computes (a limit only adds the "fits" verdict); its
+  finding is `met` with the computed figure (cheapest plan that could be priced) or `unknown` with the
+  reason; the writer prompt says to weigh those findings when price matters. The state field
+  `computed_requirement_id` names the row code computes (the buyer's limit, or `cost`).
+- When no usage numbers are stated, the first pause also asks "What usage should I price?" (kind
+  `cost`, free text, skippable). The answer goes through the same verified-numbers extraction as the
+  brief. Guests are not asked: plans priced by volume show "needs usage numbers".
+- A report whose cost cell is unknown is now "conditional", not "recommend": the price is unverified.
+- Also removed: the quantity (6), price-check (10) and plan passage (6) caps in the pricing models.
+
+### Limits removed or raised for full-capability testing (2026-12-10)
+
+Owner's direction: test full capability first. Removed (old value in brackets); put back later only
+with a measured reason.
+- Plan and brief shape: candidates per plan [max 5], requirements per plan and brief [max 10],
+  findings and checks per model call [max 10], follow-up decisions [max 40], evidence ids per finding
+  and quotes per finding [max 4].
+- Researcher tool arguments: queries per search [3], URLs per fetch [4], queries per find [3],
+  passages per read [6], passage ids per finding [4] and per price plan [6]; the researcher's
+  earlier-steps window [last 40]; search results kept per query [5]; passages returned by find [6, now 20].
+- Parallelism: research workers at once [2, now unbounded], model-call semaphore [2, now 16 via
+  `MODEL_CONCURRENCY`], chat requests at once [2, now 16 via `CHAT_CONCURRENCY`]. Providers' own rate
+  limits still apply.
+- Loops: follow-up gap rounds [2, now 5 via `MAX_GAP_ROUNDS`, the no-progress rule still ends it early];
+  questions per candidate [2, now 4], per run [8, now 20], pauses [3, now 6].
+- Fetch: page size [2 MB, now 25 MB: the Identity Platform pricing page exceeded 2 MB and was refused],
+  per-request time [8 s, now 20 s], search response size [60 kB, now 1 MB].
+Kept on purpose: SSRF protection, public HTTPS only, no cross-domain redirects (three same-domain
+ones allowed), robots, the 25 MB and time limits above as security guards, `agent_max_steps` 80 and the
+run timeout as termination guards, the researcher idle timeout, and the Bedrock output-token
+settings (8,000 agent / 16,000 structured: a required request parameter, truncation is a risk to
+watch, unverified for Sonnet 5.5's maximum). Also kept: how much of the conversation a researcher
+sees per step (last three turns plus the ledger): it is context management, not a cap on research.
+
+### Asking the person mid-run (2026-12-10)
+
+Goal (owner): when an agent reaches a decision it cannot make alone, it stops and asks, and the
+same run continues from the answer; it is not a second research run.
+- Check before build: LangGraph's `interrupt()` + `Command(resume=...)` is the platform feature
+  (adopt). `backend/spikes/nested_interrupt.py` showed an interrupt raised inside the nested research
+  graph pauses the whole thread, surfaces as an `updates` chunk and in `state.tasks[].interrupts`,
+  and resumes without repeating finished steps; only the interrupted node re-runs from its top.
+- Who decides: the code decides *where* a run can stop; the agent decides *whether* to ask. A tool
+  loop cannot pause, so a researcher has an `ask_user` tool (offered only when the run can ask) that
+  queues a question in its workspace and carries on; the `ask` node after `verify` batches every
+  queued question into one pause. Three pause points: `confirm_plan` (the lead chose candidates the
+  buyer did not name: untick, add your own), `ask` (researcher questions: edition/deployment, vendor
+  identity, a usage number), and `approve_follow_up` (before another gap round once the run has spent
+  `FOLLOW_UP_APPROVAL_USD`, default $0.10; negative never asks).
+- Rules in code, not prompts: answers are the buyer's words about their situation and are added to
+  the buyer context, never to evidence or findings; every question has a skip and says what skipping
+  does; a cost answer re-extracts the usage scenario (numbers must still appear in the buyer's own
+  words); limits that keep a run from asking forever (2 questions per candidate, 8 per run, 3 pauses);
+  duplicate questions are dropped; guests cannot pause (no checkpointer), so they are never asked;
+  `HUMAN_QUESTIONS=off` turns it off.
+- API: a paused run ends its stream with a `question` event and `completed.awaiting_input`, and the
+  assistant message holds the question text. `GET /conversations/{id}` gains `pending_questions`
+  (from the checkpoint). `POST /conversations/{id}/answer {request_id, answers}` checks the answers
+  against the questions in the checkpoint, then continues the thread with `Command(resume=...)`. The
+  transcript line for the answers is written by the server from what was asked, and joins the
+  transcript only when the run finishes, so a failed attempt leaves the question open. The same
+  request id again replays the first answer. A repeated question after a "pick at least two" answer
+  pauses again.
+- Working notes (page text, ledgers, verifier cache) live in the request's context, which is gone when
+  the answer arrives. `graph/paused.py` holds them in this process for an hour so the follow-up
+  researches only the asked requirements; after a restart or a long wait the candidate is researched
+  again from the start (slower, not wrong). Spend shown in the follow-up question resets the same way.
+- UI: a question card (options, your own answer, skip and what skipping does) under the transcript;
+  the message box waits while a question is open; it survives a reload; a failed answer shows the
+  question again.
+- Tests: unit tests of the contract and rules; Postgres flow tests (pause, bad answers, answer, replay,
+  skip, "keep two to five", researcher question with a focused follow-up, restart, spend gate both
+  ways, guest); browser tests (card, reload while waiting, answer, skip). Existing tests run with
+  questions off by default (`no_questions` fixture).
+- Not done: asking from the report writer (no eligible candidate, ties), a hard-constraint failure
+  gate, per-run budget gate, and a question about vendor identity raised by the code itself rather
+  than by an agent. The spend gate counts spend in this process only.
+
 ### Follow-up conversation and session state (2026-12-09)
 
 Problem found: once a report existed, every message went through the requirements-understanding

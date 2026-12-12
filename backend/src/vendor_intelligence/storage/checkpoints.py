@@ -31,6 +31,7 @@ STATE_MODULES = (
     "vendor_intelligence.domain.session",
     "vendor_intelligence.domain.pricing",
     "vendor_intelligence.domain.chat_contracts",
+    "vendor_intelligence.domain.questions",
     "vendor_intelligence.graph.state",
 )
 

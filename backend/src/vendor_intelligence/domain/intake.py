@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from vendor_intelligence.domain.chat_contracts import ChatMessage
 from vendor_intelligence.domain.session import RunSummary
 
-SUMMARY_PROMPT_VERSION = "intake-understanding-v4"
+SUMMARY_PROMPT_VERSION = "intake-understanding-v7"
 _guest_key = secrets.token_bytes(32)
 _audience = "techdiligence:guest-intake-state"
 
@@ -40,7 +40,13 @@ class BriefItem(BaseModel):
 
 class Brief(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    items: list[BriefItem] = Field(min_length=1, max_length=10)
+    items: list[BriefItem] = Field(min_length=1)
+    named_options: list[str] = Field(
+        default_factory=list,
+        description="Every vendor, product or technology the user named as an option to compare "
+        "or consider, each copied exactly as written in a user message. Empty when none were "
+        "named. Never add one the user did not write.",
+    )
 
 
 class UnderstandingDecision(BaseModel):
@@ -88,6 +94,15 @@ def verify_brief(brief: Brief, messages: list[ChatMessage]) -> None:
                     item.source_quote = match.group(0)
         if source.role != "user" or item.source_quote not in source.content:
             raise ValueError("Summary item must cite supplied user context")
+    said = " ".join(item.content.casefold() for item in messages if item.role == "user")
+    # A name the user did not write is dropped, so the plan can trust every one that remains.
+    brief.named_options = list(
+        dict.fromkeys(
+            name.strip()
+            for name in brief.named_options
+            if name.strip() and name.strip().casefold() in said
+        )
+    )
     if len({item.topic.strip().casefold() for item in brief.items}) != len(brief.items):
         raise ValueError("Summary topics must be consolidated")
 

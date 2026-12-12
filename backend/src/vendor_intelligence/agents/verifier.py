@@ -100,7 +100,9 @@ async def verify(state: ResearchState, runtime: Runtime[ResearchContext]) -> dic
         [item.id for item in state["plan"].candidates],
         [finding for group in groups for finding in group],
     )
-    gaps = find_gaps(matrix, state["requirements"], state["bundles"], state.get("scenario"))
+    gaps = find_gaps(
+        matrix, state["requirements"], state["bundles"], state.get("computed_requirement_id")
+    )
     return {
         "findings": matrix,
         "unresolved": [f"{gap.vendor_id}/{gap.requirement_id}" for gap in gaps],
