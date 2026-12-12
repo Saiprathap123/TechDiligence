@@ -34,38 +34,32 @@ decides what is allowed to count. This is where each guarantee lives.
 
 | Concern | The model | The harness guarantees | Where |
 |---|---|---|---|
-| Grounding | Reads pages, picks passages, writes findings | A finding cites only passages the agent was shown, and code copies the exact excerpt. Excerpt validity is 1.00 on the offline eval corpus | `agents/researcher.py` |
-| Truth | Proposes a verdict | An independent verifier must support it, otherwise it is `unknown`. No false `met` on the eval corpus | `agents/verifier.py`, `domain/contracts.py` |
+| Grounding | Reads pages, picks passages, writes findings | A finding cites only passages the agent was shown, and code copies the exact excerpt | `agents/researcher.py` |
+| Truth | Proposes a verdict | An independent verifier must support it, otherwise it is `unknown` | `agents/verifier.py`, `domain/contracts.py` |
 | Sources | Chooses what to search and fetch | Searches stay on the vendor's verified domains. Identity needs a matching name and a GitHub organization that lists the site | `tools/identity.py`, `tools/search.py` |
 | Numbers | Copies published prices | Code does all arithmetic and shows its steps. A plan the volume outgrows never fits a budget | `agents/cost.py`, `domain/pricing.py` |
 | Control flow | Decides what to research next | Code routes the graph and bounds it: step guards, no-progress rules, round limits and timeouts | `graph/`, `limits.py` |
-| Recovery | Nothing | Checkpointed in PostgreSQL. A run killed mid-way resumes there and repeats no finished research (tested) | `storage/checkpoints.py` |
+| Recovery | Unaware of it | Checkpointed in PostgreSQL. A run killed mid-way resumes there and repeats no finished research (tested) | `storage/checkpoints.py` |
 | Humans | May ask a question | Code decides who may be asked, how often and when. Answers are scope, never evidence. Every question can be skipped | `agents/ask.py` |
 | Tools | Calls what it is offered | Allowlisted tools only, a token per server, read-only GitHub. Everything a tool returns is untrusted data | `tools/mcp_registry.py`, `tools/fetch.py` |
-| Visibility | Nothing | Every call is traced in Langfuse with latency, tokens and cost. Frozen cases score verdicts, citations and consistency | `observability/`, `evaluation/` |
+| Visibility | Unaware of it | Every call is traced in Langfuse with latency, tokens and cost, and frozen cases score verdicts, citations and consistency | `observability/`, `evaluation/` |
 
 ## Engineering notes
 
-- **Evidence is enforced in code.** A finding can cite only passages the agent actually retrieved;
-  `met` and `unmet` need an exact excerpt from a source attributed to the vendor plus verifier
-  support; missing evidence is `unknown`; conflicting sources keep both excerpts. Confidence is
-  derived from source tier and verification, never from the model.
-- **Vendor identity is verified at run time.** An official domain is trusted only when its name
-  matches the vendor and a same-named GitHub organization lists it as its website. A product and its
-  parent company are each verified, so a product's own site counts.
-- **Durable runs.** The graph is checkpointed in PostgreSQL per conversation. An interrupted run
-  resumes from its last saved step without repeating finished research, and questions use
-  LangGraph's `interrupt()` and `Command(resume=...)`.
-- **Tools through MCP.** Exa search and a read-only GitHub connector use the official MCP SDK. Each
-  server has an allowlist of tools and its own token; a GitHub repository counts as official only
-  when it belongs to the organization verified for that vendor. Everything a tool returns is
-  treated as untrusted data.
+- **Evidence rules.** `met` and `unmet` need an exact excerpt from a source attributed to the vendor
+  plus verifier support. Conflicting sources keep both excerpts. Confidence comes from source tier
+  and verification, never from the model.
+- **Vendor identity.** A product and its parent company are each verified, so a product's own site
+  counts as official.
+- **Durable runs.** Pauses for questions and resumes use LangGraph's `interrupt()` and
+  `Command(resume=...)`, with the graph checkpointed in PostgreSQL per conversation.
+- **Tools through MCP.** Exa search and a read-only GitHub connector use the official MCP SDK. A GitHub
+  repository counts as official only when it belongs to the organization verified for that vendor.
 - **Safe fetching.** HTTPS only, DNS-pinned public addresses, robots.txt checks, no credentials or
   private networks, redirects only inside the verified vendor domain, bounded time and size.
-- **Observability and evals.** Every turn is traced in Langfuse with latency, tokens and cost per
-  model call. An offline eval harness scores frozen, hand-labelled cases for verdict accuracy, false
-  `met` verdicts, citation validity and run-to-run consistency, and `backend/evals/run_live.py` runs
-  a brief end to end against the live web.
+- **Observability and evals.** Langfuse traces every model call. An offline eval harness scores frozen,
+  hand-labelled cases for verdict accuracy, false `met` verdicts, citation validity and run-to-run
+  consistency, and `backend/evals/run_live.py` runs a brief end to end against the live web.
 - **Security.** Supabase sign-in with PostgreSQL row-level security (guests are never stored),
   owner-scoped data, secret masking in traces, and CI that runs the backend suite against real
   PostgreSQL and a Playwright browser suite.
