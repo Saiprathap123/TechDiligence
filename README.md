@@ -1,31 +1,11 @@
 # TechDiligence
 
-An agent harness around Claude for technology decisions. The model proposes: which options to
-look at, what to search, what a page says. The harness decides what is allowed to count. A claim
-stands only if it cites text the agent was actually shown and an independent verifier supports it,
-prices are computed by code, a run that stops resumes where it left off, and anything the evidence
-does not settle stays `unknown`.
+Evidence-driven technology decisions. Describe what you are building and which options you are
+weighing, and TechDiligence researches each option's own documentation, checks every claim against
+an exact excerpt, computes cost for your usage in code, and returns a reviewable report with a
+conditional recommendation or an explicit abstention.
 
-On top of that harness sits a product: describe what you are building and the options you are
-weighing, and TechDiligence researches each option's own documentation and returns a reviewable
-report with cited excerpts, a cost table for your usage, and a conditional recommendation or an
-explicit abstention.
-
-Built with LangGraph, FastAPI, Next.js, PostgreSQL and Claude on Amazon Bedrock.
-
-## The model proposes, the harness decides
-
-| Concern | The model | The harness guarantees | Where |
-|---|---|---|---|
-| Grounding | Reads pages, picks passages, writes findings | A finding cites only passages the agent was shown, and code copies the exact excerpt. Excerpt validity is 1.00 on the offline eval corpus | `agents/researcher.py` |
-| Truth | Proposes a verdict | An independent verifier must support it, otherwise it is `unknown`. No false `met` on the eval corpus | `agents/verifier.py`, `domain/contracts.py` |
-| Sources | Chooses what to search and fetch | Searches stay on the vendor's verified domains. Identity needs a matching name and a GitHub organization that lists the site | `tools/identity.py`, `tools/search.py` |
-| Numbers | Copies published prices | Code does all arithmetic and shows its steps. A plan the volume outgrows never fits a budget | `agents/cost.py`, `domain/pricing.py` |
-| Control flow | Decides what to research next | Code routes the graph and bounds it: step guards, no-progress rules, round limits and timeouts | `graph/`, `limits.py` |
-| Recovery | Nothing | Checkpointed in PostgreSQL. A run killed mid-way resumes there and repeats no finished research (tested) | `storage/checkpoints.py` |
-| Humans | May ask a question | Code decides who may be asked, how often and when. Answers are scope, never evidence. Every question can be skipped | `agents/ask.py` |
-| Tools | Calls what it is offered | Allowlisted tools only, a token per server, read-only GitHub. Everything a tool returns is untrusted data | `tools/mcp_registry.py`, `tools/fetch.py` |
-| Visibility | Nothing | Every call is traced with latency, tokens and cost. Frozen cases score verdicts, citations and consistency | `observability/`, `evaluation/` |
+Built with LangGraph, FastAPI, Next.js, PostgreSQL, Claude on Amazon Bedrock, MCP and Langfuse.
 
 ## What a run looks like
 
@@ -46,6 +26,23 @@ Built with LangGraph, FastAPI, Next.js, PostgreSQL and Claude on Amazon Bedrock.
 When an agent reaches a decision only you can make (which edition you mean, your expected usage,
 whether another round of research is worth the spend), the run pauses with a question, and your
 answer continues the same run. Every question can be skipped.
+
+## The harness around the model
+
+The model proposes: which options to look at, what to search, what a page says. The code around it
+decides what is allowed to count. This is where each guarantee lives.
+
+| Concern | The model | The harness guarantees | Where |
+|---|---|---|---|
+| Grounding | Reads pages, picks passages, writes findings | A finding cites only passages the agent was shown, and code copies the exact excerpt. Excerpt validity is 1.00 on the offline eval corpus | `agents/researcher.py` |
+| Truth | Proposes a verdict | An independent verifier must support it, otherwise it is `unknown`. No false `met` on the eval corpus | `agents/verifier.py`, `domain/contracts.py` |
+| Sources | Chooses what to search and fetch | Searches stay on the vendor's verified domains. Identity needs a matching name and a GitHub organization that lists the site | `tools/identity.py`, `tools/search.py` |
+| Numbers | Copies published prices | Code does all arithmetic and shows its steps. A plan the volume outgrows never fits a budget | `agents/cost.py`, `domain/pricing.py` |
+| Control flow | Decides what to research next | Code routes the graph and bounds it: step guards, no-progress rules, round limits and timeouts | `graph/`, `limits.py` |
+| Recovery | Nothing | Checkpointed in PostgreSQL. A run killed mid-way resumes there and repeats no finished research (tested) | `storage/checkpoints.py` |
+| Humans | May ask a question | Code decides who may be asked, how often and when. Answers are scope, never evidence. Every question can be skipped | `agents/ask.py` |
+| Tools | Calls what it is offered | Allowlisted tools only, a token per server, read-only GitHub. Everything a tool returns is untrusted data | `tools/mcp_registry.py`, `tools/fetch.py` |
+| Visibility | Nothing | Every call is traced in Langfuse with latency, tokens and cost. Frozen cases score verdicts, citations and consistency | `observability/`, `evaluation/` |
 
 ## Engineering notes
 
