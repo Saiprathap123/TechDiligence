@@ -22,3 +22,8 @@ test-results/
 *.tsbuildinfo
 .DS_Store
 backend/evals/results/
+
+# working notes and decision records stay on the owner's machine
+docs/*
+!docs/where-it-broke.md
+!docs/manual-setup.md

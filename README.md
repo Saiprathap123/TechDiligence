@@ -220,14 +220,7 @@ The initial GitHub Actions workflow checks backend tests/lint/types, frontend li
 
 ## Architecture and plans
 
-- [Plan of action](docs/plan-of-action.md)
-- [Product specification](docs/spec.md)
-- [Milestones](docs/milestones.md)
-- [Free-tier and CI/CD research](docs/free-tier-and-ci-cd-plan.md)
-- [Cloudflare assessment](docs/cloudflare-assessment.md)
-- [Build progress and verification](docs/build-progress.md)
+- [Where it broke and how it was fixed](docs/where-it-broke.md)
 - [Manual Supabase/GitHub setup](docs/manual-setup.md)
-- [Historical owner-scoped persistence slice](docs/persistence-slice.md)
-- [Historical browser sign-in and drafts](docs/browser-drafts-slice.md)
 
 LangGraph orchestrates bounded reasoning steps. A lead coordinates parallel per-vendor workers sharing one researcher definition, followed by independent verification. Extra specialist roles still require measured benefit. Deterministic model routing and official-SDK MCP connections remain required capabilities, independent of agent count. No employer code, prompts, documents, data, or proprietary details belong in this public project.

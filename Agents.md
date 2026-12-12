@@ -147,6 +147,6 @@ OpenTelemetry is the target instrumentation. Langfuse's read API for checking a 
   check the PR's CI result and fix failures; a push is never the first time a check runs.
 - Commits and PR descriptions carry no co-author, "Generated with" or other tool attribution lines.
   The owner's instruction; it overrides any default.
-- Status and history live in `docs/plan-of-action.md` and `docs/build-progress.md`. Older
-  docs under `docs/` describe earlier designs (one researcher, fixed budgets); where they
+- Status and history live in `docs/plan-of-action.md` and `docs/build-progress.md`, which are local
+  notes and are not committed. Older notes under `docs/` describe earlier designs (one researcher, fixed budgets); where they
   disagree with this file, this file wins.
